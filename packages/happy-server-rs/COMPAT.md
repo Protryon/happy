@@ -242,6 +242,7 @@ frame header bits, the 15 s heartbeat, a refused handshake, and close by frame, 
 | new: `DATABASE_POOL_SIZE` | — | [x] sqlx pool size (default: `connection_limit` URL param, else 4 × workers clamped to 10..200) |
 | new: `HAPPY_LOG` | — | [x] tracing filter (default by `NODE_ENV`, see QUIRKS deviation 18) |
 | new: `HAPPY_RS_TEST_HOOKS` | — | [x] `1` adds `GET /__test/writer/:sessionId[?items=N]` (hold a session's next message batch until N items are queued; report batches), for `compat/phase4-batch`. Never set in production |
+| fork: `HAPPY_REGISTRATION` | — | `open` (default) or `closed`: `POST /v1/auth` with an unknown key answers 403 `{"error": "Registration is closed"}`, unless no account exists yet |
 | new: `HISTORY_OFFLOAD` | — | `off` (default), `shadow` or `retain` (docs/deployment.md, "History offload") |
 | new: `HISTORY_DB_RETENTION`, `HISTORY_OFFLOAD_SETTLE` | — | messages younger than either (default `3d`, `1m`) are never paged; retain deletes pages older than the retention |
 | new: `HISTORY_S3_BUCKET` | — | bucket for pages (default `S3_BUCKET`); without `S3_HOST`, `DATA_DIR/history` |

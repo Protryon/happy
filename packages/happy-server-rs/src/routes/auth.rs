@@ -70,6 +70,9 @@ async fn auth(app: Arc<App>, req: Req) -> HResult {
     }
     let hex = hex_upper(&public_key);
     let now = crate::db::now();
+    if app.config.registration_closed {
+        return auth_closed(&app, &hex, now).await;
+    }
     let row = sqlx::query(
         r#"INSERT INTO "Account" ("id","publicKey","seq","feedSeq","createdAt","updatedAt","settingsVersion")
            VALUES ($1,$2,0,0,$3,$3,0)
@@ -83,6 +86,43 @@ async fn auth(app: Arc<App>, req: Req) -> HResult {
     .fetch_one(&app.pool)
     .await?;
     let id: String = row.get(0);
+    Reply::json(json!({"success": true, "token": app.auth.create_token(&id, None)}))
+}
+
+/// Fork-only (`HAPPY_REGISTRATION=closed`): known keys sign in as usual; an
+/// unknown key gets an account only while there are none, so the owner can
+/// bootstrap. The table lock makes "no accounts yet" hold for one insert only.
+async fn auth_closed(app: &App, hex: &str, now: chrono::NaiveDateTime) -> HResult {
+    let mut tx = app.pool.begin().await?;
+    let existing = sqlx::query(r#"UPDATE "Account" SET "updatedAt" = $1 WHERE "publicKey" = $2 RETURNING "id""#)
+        .bind(now)
+        .bind(hex)
+        .fetch_optional(&mut *tx)
+        .await?;
+    let id: String = match existing {
+        Some(row) => row.get(0),
+        None => {
+            sqlx::query(r#"LOCK TABLE "Account" IN SHARE ROW EXCLUSIVE MODE"#).execute(&mut *tx).await?;
+            let row = sqlx::query(
+                r#"INSERT INTO "Account" ("id","publicKey","seq","feedSeq","createdAt","updatedAt","settingsVersion")
+                   SELECT $1,$2,0,0,$3,$3,0 WHERE NOT EXISTS (SELECT 1 FROM "Account")
+                   RETURNING "id""#,
+            )
+            .bind(cuid())
+            .bind(hex)
+            .bind(now)
+            .fetch_optional(&mut *tx)
+            .await?;
+            match row {
+                Some(row) => row.get(0),
+                None => {
+                    tracing::warn!(module = "auth", "Registration closed, refused new publicKey: {}", hex);
+                    return Reply::code(403, json!({"error": "Registration is closed"}));
+                }
+            }
+        }
+    };
+    tx.commit().await?;
     Reply::json(json!({"success": true, "token": app.auth.create_token(&id, None)}))
 }
 

@@ -40,6 +40,9 @@ pub struct Config {
     /// Webhooks are active only if all of the TS `initGithub` variables are set.
     pub github_webhook_secret: Option<String>,
     pub elevenlabs_api_key: Option<String>,
+    /// Fork-only `HAPPY_REGISTRATION=closed`: `POST /v1/auth` creates no new
+    /// accounts once one exists (the first, owner account is still allowed).
+    pub registration_closed: bool,
     pub dev_logging: bool,
     /// Overrides for tests: external endpoints.
     pub expo_push_url: String,
@@ -112,6 +115,11 @@ impl Config {
             github_redirect_url: var("GITHUB_REDIRECT_URL"),
             github_webhook_secret: if webhooks { var("GITHUB_WEBHOOK_SECRET") } else { None },
             elevenlabs_api_key: var("ELEVENLABS_API_KEY"),
+            registration_closed: match var("HAPPY_REGISTRATION").as_deref() {
+                None | Some("open") => false,
+                Some("closed") => true,
+                Some(other) => anyhow::bail!("HAPPY_REGISTRATION must be open or closed, got {:?}", other),
+            },
             dev_logging: var("DANGEROUSLY_LOG_TO_SERVER_FOR_AI_AUTO_DEBUGGING").is_some(),
             expo_push_url: var("HAPPY_RS_EXPO_PUSH_URL").unwrap_or_else(|| "https://exp.host/--/api/v2/push/send".into()),
             elevenlabs_api: var("HAPPY_RS_ELEVENLABS_API").unwrap_or_else(|| "https://api.elevenlabs.io/v1/convai".into()),
