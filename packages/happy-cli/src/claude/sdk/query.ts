@@ -8,6 +8,7 @@ import type { QueryOptions, QueryPrompt, SDKMessage } from './types'
 import type { SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import { ensureLocalProxyBypass } from '../utils/proxyBypass'
 import { resolveHappyEntrypoint } from './happyEntrypoint'
+import { resolveGlobalClaudeExecutable } from './globalClaude'
 
 /**
  * Wraps the official SDK query() with our QueryOptions adapter
@@ -45,6 +46,7 @@ export function query(params: { prompt: QueryPrompt; options?: QueryOptions }): 
         strictMcpConfig: opts?.strictMcpConfig,
         sessionId: undefined,
         effort: opts?.effort,
+        pathToClaudeCodeExecutable: resolveGlobalClaudeExecutable(),
     }
 
     // Map abort signal -> AbortController

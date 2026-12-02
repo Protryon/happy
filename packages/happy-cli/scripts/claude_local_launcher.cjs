@@ -1,7 +1,7 @@
 const fs = require('fs');
 
-// Disable autoupdater (never works really)
-process.env.DISABLE_AUTOUPDATER = '1';
+// Fork: leave Claude Code's auto-updater on so the global CLI stays on the latest
+// release (remote mode uses it too, see src/claude/sdk/globalClaude.ts).
 
 // Helper to write JSON messages to fd 3
 function writeMessage(message) {
