@@ -362,7 +362,7 @@ function normalizeComparable(value: string): string {
   return value.trim().toLowerCase();
 }
 
-function resolveRequestedCode(options: AcpSelectableOption[], requested: string): string | null {
+export function resolveRequestedCode(options: AcpSelectableOption[], requested: string): string | null {
   for (const option of options) {
     if (option.code === requested || option.value === requested) {
       return option.code;
@@ -374,6 +374,14 @@ function resolveRequestedCode(options: AcpSelectableOption[], requested: string)
     if (normalizeComparable(option.code) === normalizedRequested || normalizeComparable(option.value) === normalizedRequested) {
       return option.code;
     }
+  }
+
+  // The app labels agy models with their effort ("Gemini 4 Neon (Medium)"); the
+  // effort comes separately, so match the name without it. Exact names with a
+  // parenthesis of their own ("Orchestrator (Carbon)") matched above.
+  const withoutEffort = /^(.*\S)\s+\((?:low|medium|high|extra|xhigh|max|minimal|none)\)$/i.exec(requested.trim());
+  if (withoutEffort) {
+    return resolveRequestedCode(options, withoutEffort[1]);
   }
 
   return null;
