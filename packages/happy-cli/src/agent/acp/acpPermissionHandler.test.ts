@@ -24,7 +24,7 @@ describe('GenericAcpPermissionHandler', () => {
     const handler = new GenericAcpPermissionHandler(s.session, 'agy', () => mode);
     await expect(handler.handleToolCall('t1', 'execute', { command: 'git --version' })).resolves.toEqual({ decision: 'approved' });
     expect(s.state().requests?.t1).toBeUndefined();
-    expect(s.state().completedRequests?.t1).toMatchObject({ status: 'approved', decision: 'approved' });
+    expect(s.state().completedRequests?.t1).toBeUndefined();
   });
 
   it.each([undefined, 'default', 'acceptEdits', 'safe-yolo', 'plan'])('asks the app in mode %s', async (mode) => {

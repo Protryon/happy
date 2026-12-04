@@ -437,21 +437,9 @@ export class GenericAcpPermissionHandler extends BasePermissionHandler implement
   async handleToolCall(toolCallId: string, toolName: string, input: unknown): Promise<PermissionResult> {
     const mode = this.getPermissionMode();
     if (mode && ACP_AUTO_APPROVE_MODES.has(mode)) {
+      // Not recorded in agent state: the app draws every completed request as a
+      // "Ran ... Yes" permission box, and the map grows by one per tool call.
       logger.debug(`${this.logPrefix} Auto-approving tool ${toolName} (${toolCallId}) in ${mode} mode`);
-      this.session.updateAgentState((currentState) => ({
-        ...currentState,
-        completedRequests: {
-          ...currentState.completedRequests,
-          [toolCallId]: {
-            tool: toolName,
-            arguments: input,
-            createdAt: Date.now(),
-            completedAt: Date.now(),
-            status: 'approved',
-            decision: 'approved',
-          },
-        },
-      }));
       return { decision: 'approved' };
     }
     return new Promise<PermissionResult>((resolve, reject) => {
