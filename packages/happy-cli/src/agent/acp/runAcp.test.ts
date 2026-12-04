@@ -292,6 +292,62 @@ describe('runAcp', () => {
       expect(mocks.backendState.cancelCalls).toEqual(['acp-session-1']);
     });
 
+    // The cancel's 'stopped' status ends the turn, not the session: the next
+    // message is still prompted and the backend is not disposed.
+    mocks.getUserMessageHandler()!({ role: 'user', content: { type: 'text', text: 'after stop' } });
+    await vi.waitFor(() => {
+      expect(mocks.backendState.prompts.map((p) => p.prompt)).toEqual(['after stop']);
+    });
+    expect(mocks.backendState.disposeCalls).toBe(0);
+
+    await mocks.getKillHandler()!();
+    await runPromise;
+  });
+
+  it('agy: publishes model display names as codes', async () => {
+    mocks.backendState.startSessionMessages = [
+      {
+        type: 'event',
+        name: 'config_options_update',
+        payload: {
+          configOptions: [
+            {
+              type: 'select',
+              id: 'model',
+              name: 'Model',
+              category: 'model',
+              currentValue: 'gemini-4-carbon',
+              options: [
+                { value: 'gemini-4-neon', name: 'Gemini 4 Neon' },
+                { value: 'gemini-4-carbon', name: 'Gemini 4 Carbon' },
+              ],
+            },
+          ],
+        },
+      },
+    ];
+
+    const runPromise = runAcp({
+      credentials: { token: 'token', encryption: { type: 'legacy', secret: new Uint8Array(32) } },
+      agentName: 'agy',
+      command: 'agy',
+      args: ['acp'],
+      flavor: 'agy',
+    });
+    await vi.waitFor(() => {
+      expect(mocks.backendState.startSessionCalls).toBe(1);
+    });
+
+    let metadata: any = {};
+    for (const [handler] of mocks.mockSession.updateMetadata.mock.calls) {
+      metadata = (handler as (m: any) => any)(metadata);
+    }
+    expect(metadata.models).toEqual([
+      { code: 'Gemini 4 Neon', value: 'Gemini 4 Neon' },
+      { code: 'Gemini 4 Carbon', value: 'Gemini 4 Carbon' },
+    ]);
+    expect(metadata.currentModelCode).toBe('Gemini 4 Carbon');
+
     await mocks.getKillHandler()!();
     await runPromise;
   });

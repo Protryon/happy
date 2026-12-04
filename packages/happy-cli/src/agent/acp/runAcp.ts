@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { ApiClient } from '@/api/api';
 import type { ApiSessionClient } from '@/api/apiSession';
-import type { Session as ApiSession } from '@/api/types';
+import type { Metadata, Session as ApiSession } from '@/api/types';
 import type { AgentMessage } from '@/agent/core';
 import { AcpBackend, type AcpPermissionHandler } from './AcpBackend';
 import { DefaultTransport } from '@/agent/transport';
@@ -669,6 +669,37 @@ export async function runAcp(opts: {
     }
   };
 
+  // agy's pickers in the app key models by display name ("Gemini 4 Carbon": its
+  // effort levels and the model meta it sends), so publish names as codes.
+  // Requests by name still resolve to the agent's own ids (resolveRequestedCode).
+  const withAgentModelCodes = (metadata: Metadata): Metadata => {
+    if (opts.flavor !== 'agy' || !metadata.models) {
+      return metadata;
+    }
+    const current = metadata.models.find((model) => model.code === metadata.currentModelCode);
+    return {
+      ...metadata,
+      models: metadata.models.map((model) => ({ ...model, code: model.value })),
+      ...(current ? { currentModelCode: current.value } : {}),
+    };
+  };
+
+  // AcpBackend.cancel reports status 'stopped' ("Cancelled by user"), which
+  // otherwise reads as the agent going away and ends the whole session: a stop
+  // (abort) or an interrupt must only end the turn.
+  let cancellingTurn = false;
+  const cancelTurn = async () => {
+    if (!acpSessionId) {
+      return;
+    }
+    cancellingTurn = true;
+    try {
+      await backend.cancel(acpSessionId);
+    } finally {
+      cancellingTurn = false;
+    }
+  };
+
   const stopRunnerFromBackendStatus = (status: 'error' | 'stopped', detail?: string) => {
     const reason = detail
       ? `${opts.agentName} backend ${status}: ${detail}`
@@ -859,7 +890,7 @@ export async function runAcp(opts: {
           }
         }
         session.updateMetadata((currentMetadata) =>
-          mergeAcpSessionConfigIntoMetadata(currentMetadata, { configOptions }),
+          withAgentModelCodes(mergeAcpSessionConfigIntoMetadata(currentMetadata, { configOptions })),
         );
       }
     }
@@ -876,7 +907,7 @@ export async function runAcp(opts: {
           }
         }
         session.updateMetadata((currentMetadata) =>
-          mergeAcpSessionConfigIntoMetadata(currentMetadata, { modes }),
+          withAgentModelCodes(mergeAcpSessionConfigIntoMetadata(currentMetadata, { modes })),
         );
       }
     }
@@ -893,7 +924,7 @@ export async function runAcp(opts: {
           }
         }
         session.updateMetadata((currentMetadata) =>
-          mergeAcpSessionConfigIntoMetadata(currentMetadata, { models }),
+          withAgentModelCodes(mergeAcpSessionConfigIntoMetadata(currentMetadata, { models })),
         );
       }
     }
@@ -914,7 +945,7 @@ export async function runAcp(opts: {
           };
         }
         session.updateMetadata((currentMetadata) =>
-          mergeAcpSessionConfigIntoMetadata(currentMetadata, { currentModeId }),
+          withAgentModelCodes(mergeAcpSessionConfigIntoMetadata(currentMetadata, { currentModeId })),
         );
       }
     }
@@ -926,7 +957,9 @@ export async function runAcp(opts: {
       // Idle between tool calls is not the end of the turn: keep "thinking" on
       // while the prompt is open (see waitForTurnEnd).
       setThinking(promptInFlight || msg.status === 'running');
-      if (msg.status === 'error' || msg.status === 'stopped') {
+      if (msg.status === 'stopped' && cancellingTurn && !shouldExit) {
+        logger.debug(`[${opts.agentName}] Turn cancelled; the session stays up`);
+      } else if (msg.status === 'error' || msg.status === 'stopped') {
         stopRunnerFromBackendStatus(msg.status, msg.detail);
       }
     }
@@ -980,7 +1013,7 @@ export async function runAcp(opts: {
     if (opts.interruptOnMessage && promptInFlight && acpSessionId) {
       logger.debug(`[${opts.agentName}] Message arrived mid-turn; cancelling the turn so it goes next`);
       permissionHandler.abortAll();
-      backend.cancel(acpSessionId).catch((error) => {
+      cancelTurn().catch((error) => {
         logger.debug(`[${opts.agentName}] Cancel for interrupt failed:`, error);
       });
     }
@@ -993,9 +1026,7 @@ export async function runAcp(opts: {
 
   async function handleAbort() {
     try {
-      if (acpSessionId) {
-        await backend.cancel(acpSessionId);
-      }
+      await cancelTurn();
       permissionHandler.reset();
       abortController.abort();
     } catch (error) {
