@@ -46,3 +46,14 @@ describe('GenericAcpPermissionHandler', () => {
     await expect(handler.handleToolCall('b', 'execute', {})).resolves.toEqual({ decision: 'approved' });
   });
 });
+
+describe('isToolCallEnvelope', () => {
+  it('matches tool call start and end only', async () => {
+    const { isToolCallEnvelope } = await import('./runAcp');
+    const env = (t: string) => ({ ev: { t } }) as unknown as Parameters<typeof isToolCallEnvelope>[0];
+    expect(isToolCallEnvelope(env('tool-call-start'))).toBe(true);
+    expect(isToolCallEnvelope(env('tool-call-end'))).toBe(true);
+    expect(isToolCallEnvelope(env('text'))).toBe(false);
+    expect(isToolCallEnvelope(env('turn-end'))).toBe(false);
+  });
+});
