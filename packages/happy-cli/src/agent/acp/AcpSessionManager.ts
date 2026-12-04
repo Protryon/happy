@@ -28,7 +28,43 @@ function parseThinkingPayload(payload: unknown): { text: string; streaming: bool
   return { text, streaming };
 }
 
+/**
+ * True when text ends where a message may be cut: after a line or a sentence,
+ * with inline code, code fences and bold markers all closed.
+ */
+export function isAtTextBoundary(text: string): boolean {
+  if (!text.trim()) {
+    return true;
+  }
+  if (!/(\n|[.!?:;)\]`*_>|])\s*$/.test(text)) {
+    return false;
+  }
+  const fences = (text.match(/^\s*```/gm) ?? []).length;
+  if (fences % 2 !== 0) {
+    return false;
+  }
+  const withoutFences = text.replace(/```[\s\S]*?```/g, '');
+  if ((withoutFences.match(/`/g) ?? []).length % 2 !== 0) {
+    return false;
+  }
+  if ((withoutFences.match(/\*\*/g) ?? []).length % 2 !== 0) {
+    return false;
+  }
+  return true;
+}
+
+export type AcpSessionManagerOptions = {
+  /**
+   * Hidden tool calls: a tool call or result flushes pending text only at a
+   * text boundary (see softFlush). Shown tool calls always split the text, so
+   * each tool appears after the line that announced it.
+   */
+  toolCallsHidden?: boolean;
+};
+
 export class AcpSessionManager {
+  constructor(private readonly options: AcpSessionManagerOptions = {}) {}
+
   private currentTurnId: string | null = null;
   private readonly acpCallToSessionCall = new Map<string, string>();
 
@@ -53,6 +89,19 @@ export class AcpSessionManager {
     const created = createId();
     this.acpCallToSessionCall.set(acpCallId, created);
     return created;
+  }
+
+  /**
+   * Flush at a tool call or result only when the pending text ends at a
+   * natural break. Subagents' tool calls arrive while the main agent is still
+   * streaming, and a hard flush there cut messages mid-sentence (and mid code
+   * span) into separate chat bubbles.
+   */
+  private softFlush(): SessionEnvelope[] {
+    if (!this.options.toolCallsHidden) {
+      return this.flush();
+    }
+    return isAtTextBoundary(this.pendingText) ? this.flush() : [];
   }
 
   private flush(): SessionEnvelope[] {
@@ -154,7 +203,7 @@ export class AcpSessionManager {
     }
 
     if (msg.type === 'tool-call') {
-      const flushed = this.flush();
+      const flushed = this.softFlush();
       const call = this.ensureSessionCallId(msg.callId);
       return [
         ...flushed,
@@ -170,7 +219,7 @@ export class AcpSessionManager {
     }
 
     if (msg.type === 'tool-result') {
-      const flushed = this.flush();
+      const flushed = this.softFlush();
       const call = this.ensureSessionCallId(msg.callId);
       return [
         ...flushed,

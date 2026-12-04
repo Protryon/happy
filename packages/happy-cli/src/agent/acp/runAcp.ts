@@ -599,7 +599,7 @@ export async function runAcp(opts: {
   // process that died while a tool prompt was open — see the matching
   // call in claudeRemoteLauncher for the full rationale.
   permissionHandler.reset('Previous CLI process exited before responding');
-  const sessionManager = new AcpSessionManager();
+  const sessionManager = new AcpSessionManager({ toolCallsHidden: opts.hideToolCalls === true });
   const messageQueue = new MessageQueue2<AcpSwitchMode>((mode) => hashObject(mode));
   let currentModel: string | null | undefined = opts.initialModel;
   let currentEffort: string | null | undefined = opts.initialEffort;

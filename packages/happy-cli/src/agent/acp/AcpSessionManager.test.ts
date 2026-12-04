@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { isCuid } from '@paralleldrive/cuid2';
 import type { AgentMessage } from '@/agent/core';
-import { AcpSessionManager } from './AcpSessionManager';
+import { AcpSessionManager, isAtTextBoundary } from './AcpSessionManager';
 
 function mapMany(mapper: AcpSessionManager, messages: AgentMessage[]) {
   return messages.flatMap((message) => mapper.mapMessage(message));
@@ -410,5 +410,47 @@ describe('AcpSessionManager id consistency', () => {
     expect(firstStart.turn).not.toBe(secondStart.turn);
     expect(isCuid(firstStart.turn!)).toBe(true);
     expect(isCuid(secondStart.turn!)).toBe(true);
+  });
+});
+
+describe('AcpSessionManager text splitting at hidden tool calls', () => {
+  const output = (textDelta: string): AgentMessage => ({ type: 'model-output', textDelta } as AgentMessage);
+  const toolCall = (callId: string): AgentMessage => ({ type: 'tool-call', toolName: 'execute', args: {}, callId } as AgentMessage);
+  const texts = (envelopes: ReturnType<AcpSessionManager['mapMessage']>) =>
+    envelopes.flatMap((e) => (e.ev.t === 'text' ? [e.ev.text] : []));
+
+  it('keeps a sentence whole when a tool call arrives mid-sentence', () => {
+    const mapper = new AcpSessionManager({ toolCallsHidden: true });
+    mapper.startTurn();
+    const mid = mapMany(mapper, [output('Lanes running from `rust` (`ec5fc2232`, currently **26,'), toolCall('c1')]);
+    expect(texts(mid)).toEqual([]);
+    const rest = mapMany(mapper, [output('091** lines).\n')]);
+    expect(texts(rest)).toEqual([]);
+    const ended = mapper.endTurn('completed');
+    expect(texts(ended)).toEqual(['Lanes running from `rust` (`ec5fc2232`, currently **26,091** lines).']);
+  });
+
+  it('still flushes at a tool call after a finished sentence', () => {
+    const mapper = new AcpSessionManager({ toolCallsHidden: true });
+    mapper.startTurn();
+    const envelopes = mapMany(mapper, [output('Checking the build.'), toolCall('c1')]);
+    expect(texts(envelopes)).toEqual(['Checking the build.']);
+  });
+
+  it('splits at every tool call when tool calls are shown', () => {
+    const mapper = new AcpSessionManager();
+    mapper.startTurn();
+    const envelopes = mapMany(mapper, [output('currently **26,'), toolCall('c1')]);
+    expect(texts(envelopes)).toEqual(['currently **26,']);
+  });
+
+  it('detects text boundaries', () => {
+    expect(isAtTextBoundary('Done.')).toBe(true);
+    expect(isAtTextBoundary('line one\n')).toBe(true);
+    expect(isAtTextBoundary('currently **26,')).toBe(false);
+    expect(isAtTextBoundary('see `foo.')).toBe(false);
+    expect(isAtTextBoundary('```ts\nconst a = 1;\n')).toBe(false);
+    expect(isAtTextBoundary('```ts\nconst a = 1;\n```\n')).toBe(true);
+    expect(isAtTextBoundary('')).toBe(true);
   });
 });
