@@ -1028,6 +1028,11 @@ export async function runAcp(opts: {
   });
   session.keepAlive(thinking, 'remote');
 
+  // Hidden tool calls don't end a message: text goes out when the stream is quiet.
+  const idleFlushInterval = opts.hideToolCalls
+    ? setInterval(() => sendEnvelopes(sessionManager.flushIdle()), 500)
+    : null;
+
   const keepAliveInterval = setInterval(() => {
     session.keepAlive(thinking, 'remote');
   }, 2000);
@@ -1140,6 +1145,9 @@ export async function runAcp(opts: {
     }
   } finally {
     clearInterval(keepAliveInterval);
+    if (idleFlushInterval) {
+      clearInterval(idleFlushInterval);
+    }
     reconnectionHandle?.cancel();
     clearPendingTurn(new Error('ACP runner shutting down'));
 

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { isCuid } from '@paralleldrive/cuid2';
 import type { AgentMessage } from '@/agent/core';
 import { AcpSessionManager, isAtTextBoundary } from './AcpSessionManager';
@@ -430,11 +430,41 @@ describe('AcpSessionManager text splitting at hidden tool calls', () => {
     expect(texts(ended)).toEqual(['Lanes running from `rust` (`ec5fc2232`, currently **26,091** lines).']);
   });
 
-  it('still flushes at a tool call after a finished sentence', () => {
+  it('keeps sentences of one paragraph together across a hidden tool call', () => {
     const mapper = new AcpSessionManager({ toolCallsHidden: true });
     mapper.startTurn();
-    const envelopes = mapMany(mapper, [output('Checking the build.'), toolCall('c1')]);
-    expect(texts(envelopes)).toEqual(['Checking the build.']);
+    const envelopes = mapMany(mapper, [output('Lane 1 merged.'), toolCall('c1'), output(' Lane 2 is next.')]);
+    expect(texts(envelopes)).toEqual([]);
+    expect(texts(mapper.endTurn('completed'))).toEqual(['Lane 1 merged. Lane 2 is next.']);
+  });
+
+  it('flushes once the stream is quiet', () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(1_000_000);
+      const mapper = new AcpSessionManager({ toolCallsHidden: true });
+      mapper.startTurn();
+      mapMany(mapper, [output('Checking the build.'), toolCall('c1')]);
+      expect(texts(mapper.flushIdle(1_000_000 + 1_000))).toEqual([]);
+      expect(texts(mapper.flushIdle(1_000_000 + 2_000))).toEqual(['Checking the build.']);
+      expect(texts(mapper.flushIdle(1_000_000 + 3_000))).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('waits longer for text cut mid-sentence, then sends it anyway', () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(2_000_000);
+      const mapper = new AcpSessionManager({ toolCallsHidden: true });
+      mapper.startTurn();
+      mapMany(mapper, [output('currently **26,')]);
+      expect(texts(mapper.flushIdle(2_000_000 + 5_000))).toEqual([]);
+      expect(texts(mapper.flushIdle(2_000_000 + 10_000))).toEqual(['currently **26,']);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('splits at every tool call when tool calls are shown', () => {

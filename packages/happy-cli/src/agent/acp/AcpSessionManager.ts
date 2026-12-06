@@ -55,12 +55,20 @@ export function isAtTextBoundary(text: string): boolean {
 
 export type AcpSessionManagerOptions = {
   /**
-   * Hidden tool calls: a tool call or result flushes pending text only at a
-   * text boundary (see softFlush). Shown tool calls always split the text, so
-   * each tool appears after the line that announced it.
+   * Hidden tool calls: a tool call or result never flushes pending text; the
+   * runner calls flushIdle() and the text goes out once the stream is quiet.
+   * Shown tool calls always split the text, so each tool appears after the
+   * line that announced it.
    */
   toolCallsHidden?: boolean;
+  /** Quiet time before flushIdle() sends text that ends at a boundary (ms). */
+  idleFlushMs?: number;
+  /** Quiet time after which flushIdle() sends text wherever it ends (ms). */
+  idleFlushMaxMs?: number;
 };
+
+export const DEFAULT_IDLE_FLUSH_MS = 2_000;
+export const DEFAULT_IDLE_FLUSH_MAX_MS = 10_000;
 
 export class AcpSessionManager {
   constructor(private readonly options: AcpSessionManagerOptions = {}) {}
@@ -74,6 +82,8 @@ export class AcpSessionManager {
   /** Pending text waiting to be flushed when the stream type changes */
   private pendingText = '';
   private pendingType: 'thinking' | 'output' | null = null;
+  /** When text was last appended to the pending buffer (Date.now()). */
+  private lastTextAt = 0;
 
   private nextTime(): number {
     this.lastTime = Math.max(this.lastTime + 1, Date.now());
@@ -92,16 +102,31 @@ export class AcpSessionManager {
   }
 
   /**
-   * Flush at a tool call or result only when the pending text ends at a
-   * natural break. Subagents' tool calls arrive while the main agent is still
-   * streaming, and a hard flush there cut messages mid-sentence (and mid code
-   * span) into separate chat bubbles.
+   * A tool call or result. Subagents' tool calls arrive while the main agent is
+   * still streaming, and a flush there cut messages into separate chat bubbles,
+   * mid-sentence or between sentences of one paragraph. With tool calls hidden
+   * the text keeps accumulating until flushIdle() finds the stream quiet.
    */
   private softFlush(): SessionEnvelope[] {
-    if (!this.options.toolCallsHidden) {
+    return this.options.toolCallsHidden ? [] : this.flush();
+  }
+
+  /**
+   * Send pending text once the agent has stopped writing: no new text for
+   * idleFlushMs and the text ends at a boundary, or no new text for
+   * idleFlushMaxMs. The runner calls this on a timer when tool calls are hidden.
+   */
+  flushIdle(now: number = Date.now()): SessionEnvelope[] {
+    if (!this.pendingText || !this.pendingType) {
+      return [];
+    }
+    const quiet = now - this.lastTextAt;
+    const minQuiet = this.options.idleFlushMs ?? DEFAULT_IDLE_FLUSH_MS;
+    const maxQuiet = this.options.idleFlushMaxMs ?? DEFAULT_IDLE_FLUSH_MAX_MS;
+    if (quiet >= maxQuiet || (quiet >= minQuiet && isAtTextBoundary(this.pendingText))) {
       return this.flush();
     }
-    return isAtTextBoundary(this.pendingText) ? this.flush() : [];
+    return [];
   }
 
   private flush(): SessionEnvelope[] {
@@ -161,6 +186,7 @@ export class AcpSessionManager {
         const flushed = this.pendingType !== 'thinking' ? this.flush() : [];
         this.pendingType = 'thinking';
         this.pendingText += text;
+        this.lastTextAt = Date.now();
         return flushed;
       }
 
@@ -199,6 +225,7 @@ export class AcpSessionManager {
       const flushed = this.pendingType !== 'output' ? this.flush() : [];
       this.pendingType = 'output';
       this.pendingText += text;
+      this.lastTextAt = Date.now();
       return flushed;
     }
 
