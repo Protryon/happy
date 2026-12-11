@@ -32,6 +32,7 @@ import {
   mergeAcpSessionConfigIntoMetadata,
 } from './sessionConfigMetadata';
 import type { SessionConfigOption, SessionModeState, SessionModelState } from '@agentclientprotocol/sdk';
+import { agentAccountMetadata, isAccountAgent, sessionAgentAccount } from '@/agentAccounts/agentAccounts';
 
 const ACP_EVENT_PREVIEW_CHARS = 240;
 const ACP_RAW_PREVIEW_CHARS = 2000;
@@ -555,8 +556,13 @@ export async function runAcp(opts: {
     metadata: initialMachineMetadata,
   });
 
+  const flavor = opts.flavor ?? resolveSessionFlavor(opts.agentName);
+  // The login chosen with `--account` (agy only); its variables go to the
+  // agent process alone.
+  const agentAccount = isAccountAgent(flavor) ? sessionAgentAccount(flavor) : undefined;
   const { state, metadata } = createSessionMetadata({
-    flavor: opts.flavor ?? resolveSessionFlavor(opts.agentName),
+    flavor,
+    agentAccount,
     machineId: settings.machineId,
     startedBy: opts.startedBy,
     sandbox: settings.sandboxConfig,
@@ -601,6 +607,8 @@ export async function runAcp(opts: {
       ...meta,
       lifecycleState: 'running',
       archivedBy: undefined,
+      // A resume may run under another login (switch-session-account).
+      ...(isAccountAgent(flavor) ? agentAccountMetadata(agentAccount) : {}),
     }));
   }
 
@@ -663,6 +671,7 @@ export async function runAcp(opts: {
     transportHandler: new DefaultTransport(opts.agentName),
     verbose,
     resumeSessionId: opts.resumeSessionId,
+    env: agentAccount?.env,
   });
 
   let thinking = false;

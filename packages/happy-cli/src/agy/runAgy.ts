@@ -32,6 +32,7 @@ import { AgyDisplay } from '@/ui/ink/AgyDisplay';
 import type { AgentMessage } from '@/agent/core';
 import { normalizeRemotePermissionMode } from '@/claude/utils/permissionMode';
 import { AgyBackend } from './AgyBackend';
+import { sessionAgentAccount } from '@/agentAccounts/agentAccounts';
 import {
   DEFAULT_AGY_EFFORT,
   DEFAULT_AGY_MODEL,
@@ -80,6 +81,9 @@ export async function runAgy(opts: RunAgyOptions): Promise<void> {
   let selectedEffort = opts.effort ? normalizeAgyEffort(opts.effort) : DEFAULT_AGY_EFFORT;
   let displayedModel = resolveAgyModelName(selectedModel, selectedEffort);
   // Started now, answered after the session is up: `agy models` can take seconds.
+  if (sessionAgentAccount('agy')) {
+    throw new Error('agy print mode (HAPPY_AGY_PRINT=1) cannot run under another account; unset HAPPY_AGY_PRINT to use --account.');
+  }
   const modelDiscovery = discoverAgyModelOptions();
   let availableModels = [...FALLBACK_AGY_MODEL_OPTIONS];
 

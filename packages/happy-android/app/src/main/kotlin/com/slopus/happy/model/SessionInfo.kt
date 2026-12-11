@@ -29,7 +29,7 @@ fun SessionMetadata?.resumeCommandBlock(): ResumeCommandBlock? {
         flavor == "agy" && !acpSessionId.isNullOrEmpty() -> "happy agy --resume $acpSessionId"
         !claudeSessionId.isNullOrEmpty() -> "happy claude --resume $claudeSessionId"
         else -> return null
-    }
+    } + (agentAccountId?.let { " --account $it" } ?: "") // its own login: the transcript lives with it
     val dir = path.trim().takeIf { it.isNotEmpty() }?.let {
         if (isWindows()) "Set-Location -LiteralPath '${path.replace("'", "''")}'" else "cd '${path.replace("'", "'\\''")}'"
     }

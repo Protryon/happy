@@ -7,7 +7,7 @@ import UIKit
 // The compact mobile composer's card, as one reusable view: the attachment
 // strip, the growing text input, and the action row
 //
-//     [+] [ permission ········· model · effort ] [send/stop]
+//     [+] [ permission ··· account · model · effort ] [send/stop]
 //
 // It is AgentInput.tsx's `mobileUnifiedPanel`, which HomeDock.tsx's focused
 // composer shares metric for metric (agentInputLayout.ts). The chat's
@@ -30,6 +30,8 @@ import UIKit
 /// A chip in the action row.
 public enum AgentInputChip: Sendable {
     case permission
+    /// The harness login (`happy account`), before the model.
+    case account
     case model
     case effort
 }
@@ -39,6 +41,7 @@ public enum AgentInputChip: Sendable {
 public enum AgentInputControl: Sendable {
     case add
     case permission
+    case account
     case model
     case effort
     /// The compact card's options button, which holds the chips.
@@ -47,6 +50,7 @@ public enum AgentInputControl: Sendable {
     init(_ chip: AgentInputChip) {
         switch chip {
         case .permission: self = .permission
+        case .account: self = .account
         case .model: self = .model
         case .effort: self = .effort
         }
@@ -229,6 +233,8 @@ public struct AgentInputCardConfiguration: Equatable, Sendable {
     /// Nil hides the chip. The model chip shows whenever it is set; the
     /// separator and the effort chip go together.
     public var permission: AgentInputChipConfiguration?
+    /// The login before the model, with its own "·"; nil hides both.
+    public var account: AgentInputChipConfiguration?
     public var model: AgentInputChipConfiguration?
     public var effort: AgentInputChipConfiguration?
     public var primaryAction: AgentInputPrimaryAction
@@ -275,6 +281,7 @@ public struct AgentInputCardConfiguration: Equatable, Sendable {
         addAccessibilityLabel: String? = nil,
         attachments: [AgentInputAttachmentPreview] = [],
         permission: AgentInputChipConfiguration? = nil,
+        account: AgentInputChipConfiguration? = nil,
         model: AgentInputChipConfiguration? = nil,
         effort: AgentInputChipConfiguration? = nil,
         primaryAction: AgentInputPrimaryAction = .idle,
@@ -297,6 +304,7 @@ public struct AgentInputCardConfiguration: Equatable, Sendable {
         self.addAccessibilityLabel = addAccessibilityLabel
         self.attachments = attachments
         self.permission = permission
+        self.account = account
         self.model = model
         self.effort = effort
         self.primaryAction = primaryAction
@@ -414,6 +422,8 @@ public final class AgentInputCardView: UIView {
     var primaryControl: UIControl { primaryButton }
     private let middle = UIView()
     private let permissionChip = ComposerChipButton(chip: .permission)
+    private let accountChip = ComposerChipButton(chip: .account)
+    private let accountSeparator = UILabel()
     private let modelChip = ComposerChipButton(chip: .model)
     private let separator = UILabel()
     private let effortChip = ComposerChipButton(chip: .effort)
@@ -608,7 +618,7 @@ public final class AgentInputCardView: UIView {
 
         middle.clipsToBounds = true
         actionsGroup.addSubview(middle)
-        for chip in [permissionChip, modelChip, effortChip] {
+        for chip in [permissionChip, accountChip, modelChip, effortChip] {
             chip.onSelect = { [weak self] key, which in
                 guard let self else { return }
                 self.delegate?.agentInputCard(self, didSelect: key, in: which)
@@ -629,6 +639,7 @@ public final class AgentInputCardView: UIView {
             middle.addSubview(chip)
         }
         middle.addSubview(separator)
+        middle.addSubview(accountSeparator)
         optionsButton.accessibilityLabel = Strings.Composer.options
         optionsButton.accessibilityIdentifier = "composer-options"
         optionsButton.onSelect = { [weak self] key, which in
@@ -697,7 +708,8 @@ public final class AgentInputCardView: UIView {
     /// Every font the card draws, at `textScale`.
     private func applyTextSize() {
         separator.attributedText = chipStyle.attributedString("·", color: UIColor(Palette.textSecondary))
-        for chip in [permissionChip, modelChip, effortChip] {
+        accountSeparator.attributedText = separator.attributedText
+        for chip in [permissionChip, accountChip, modelChip, effortChip] {
             chip.textScale = textScale
         }
         placeholderLabel.attributedText = inputStyle.attributedString(
@@ -933,7 +945,7 @@ public final class AgentInputCardView: UIView {
     }
 
     private var menuChips: [(AgentInputChip, AgentInputChipConfiguration)] {
-        let chips: [(AgentInputChip, AgentInputChipConfiguration)] = [configuration.model.map { (.model, $0) }, configuration.effort.map { (.effort, $0) }].compactMap { $0 }
+        let chips: [(AgentInputChip, AgentInputChipConfiguration)] = [configuration.account.map { (.account, $0) }, configuration.model.map { (.model, $0) }, configuration.effort.map { (.effort, $0) }].compactMap { $0 }
         guard let settings = configuration.desktop?.settings else { return chips }
         return settings.sections.filter { $0.chip != .permission }.map { section in
             if let existing = chips.first(where: { $0.0 == section.chip }) { return existing }
@@ -952,6 +964,7 @@ public final class AgentInputCardView: UIView {
         }
         let button = switch chip {
         case .permission: permissionChip
+        case .account: accountChip
         case .model: modelChip
         case .effort: effortChip
         }
@@ -1289,10 +1302,11 @@ public final class AgentInputCardView: UIView {
             inputMinHeight: config.inputMinHeight,
             showsAdd: config.showsAdd,
             permission: nil,
+            account: config.account.map { _ in chip(accountChip) },
             model: config.model.map { _ in chip(modelChip) },
             modelIsMenu: config.model?.menu != nil,
             effort: config.effort.map { _ in chip(effortChip) },
-            separator: config.effort == nil || !measuresChips ? .zero : separator.sizeThatFits(.zero),
+            separator: (config.effort == nil && config.account == nil) || !measuresChips ? .zero : separator.sizeThatFits(.zero),
             zenMode: config.zenMode,
             offersExpand: config.showsExpand,
             compact: compact,
@@ -1372,6 +1386,10 @@ public final class AgentInputCardView: UIView {
         middle.setLayoutFrame(layout.middle)
         let content = layout.middleContent
         place(permissionChip, content.permission)
+        place(accountChip, content.account)
+        if let frame = content.accountSeparator {
+            accountSeparator.setLayoutFrame(frame)
+        }
         place(modelChip, content.model)
         place(effortChip, content.effort)
         if let frame = content.separator {
@@ -1489,15 +1507,17 @@ public final class AgentInputCardView: UIView {
         addButton.tint = config.attachments.isEmpty ? Palette.text : Palette.radioActive
         attachmentStrip.attachments = config.attachments
 
-        for chip in [permissionChip, modelChip, effortChip] {
+        for chip in [permissionChip, accountChip, modelChip, effortChip] {
             chip.refuses = config.refusesControls
         }
         permissionChip.configure(nil)
+        accountChip.configure(config.zenMode ? nil : config.account)
+        accountSeparator.isHidden = config.zenMode || config.account == nil
         modelChip.configure(config.zenMode ? nil : config.model)
         effortChip.configure(config.zenMode ? nil : config.effort)
         separator.isHidden = config.zenMode || config.effort == nil
         optionsButton.refuses = config.refusesControls
-        optionsButton.configure(config.zenMode ? [] : [config.model.map { (.model, $0) }, config.effort.map { (.effort, $0) }].compactMap { $0 })
+        optionsButton.configure(config.zenMode ? [] : [config.account.map { (.account, $0) }, config.model.map { (.model, $0) }, config.effort.map { (.effort, $0) }].compactMap { $0 })
         if config.refusesControls || config.zenMode { menuPresenter?.close(); menuPresenter = nil }
         else { menuPresenter?.update(chips: menuChips) }
 
@@ -1524,6 +1544,7 @@ public final class AgentInputCardView: UIView {
             || previous.inputMinHeight != config.inputMinHeight
             || previous.showsAdd != config.showsAdd
             || previous.permission != config.permission
+            || previous.account != config.account
             || previous.model != config.model
             || previous.effort != config.effort
             || previous.zenMode != config.zenMode
@@ -1535,7 +1556,7 @@ public final class AgentInputCardView: UIView {
             // picture added or taken out on screen, animates.
             let picturesOnly = previous.attachments.count != config.attachments.count
                 && previous.inputMinHeight == config.inputMinHeight && previous.showsAdd == config.showsAdd
-                && previous.permission == config.permission && previous.model == config.model
+                && previous.permission == config.permission && previous.account == config.account && previous.model == config.model
                 && previous.effort == config.effort && previous.zenMode == config.zenMode
                 && previous.compact == config.compact && previous.compactLines == config.compactLines && Self.panelShape(previous.desktop) == Self.panelShape(config.desktop)
             reportHeightChange(animated: picturesOnly && window != nil)

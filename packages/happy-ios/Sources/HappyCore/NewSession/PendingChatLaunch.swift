@@ -108,6 +108,8 @@ extension NewSessionDraft {
             permissionMode: permissionMode,
             modelMode: modelMode,
             effortLevel: effortLevel,
+            // The same login on that computer, when it still lists it.
+            agentAccount: rig ? nil : metadata?["agentAccountId"]?.stringValue,
             sessionType: .simple
         )
         return (draft, target)
