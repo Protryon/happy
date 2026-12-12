@@ -98,9 +98,10 @@ class ModeOptionsTest {
     fun effortLevelsPerModel() {
         assertEquals("xHigh", ModeOptions.effortDisplayName("xhigh"))
         assertEquals("Ultra", ModeOptions.effortDisplayName("ultra"))
+        assertEquals("Persistent", ModeOptions.effortDisplayName("persistent"))
 
         assertEquals(listOf("Low", "Medium", "High", "xHigh", "Max"), ModeOptions.effortLevelsForModel("claude", "claude-haiku-5-5").map { it.name })
-        assertEquals(listOf("low", "medium", "high", "xhigh", "max", "ultra"), ModeOptions.effortLevelsForModel("codex", "gpt-6.3-astra").map { it.key })
+        assertEquals(listOf("low", "medium", "high", "xhigh", "max", "ultra", "persistent"), ModeOptions.effortLevelsForModel("codex", "gpt-6.3-astra").map { it.key })
         assertEquals(listOf("low", "medium", "high", "xhigh", "max", "ultra"), ModeOptions.effortLevelsForModel("codex", "gpt-6.2-astra").map { it.key })
         assertEquals(listOf("low", "medium", "high", "xhigh", "max", "ultra"), ModeOptions.effortLevelsForModel("codex", "gpt-6.2-sol").map { it.key })
         assertEquals(listOf("low", "medium", "high", "xhigh", "max", "ultra"), ModeOptions.effortLevelsForModel("codex", "gpt-6.1-sol").map { it.key })

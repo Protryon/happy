@@ -184,7 +184,7 @@ object ModeOptions {
 
     // What each model publishes in Codex's registry, in its order.
     private val codexEffortsByModel = mapOf(
-        "gpt-6.3-astra" to listOf("low", "medium", "high", "xhigh", "max", "ultra"),
+        "gpt-6.3-astra" to listOf("low", "medium", "high", "xhigh", "max", "ultra", "persistent"),
         "gpt-6.2-astra" to listOf("low", "medium", "high", "xhigh", "max", "ultra"),
         "gpt-6.2-sol" to listOf("low", "medium", "high", "xhigh", "max", "ultra"),
         "gpt-6-astra" to listOf("low", "medium", "high", "xhigh", "max", "ultra"),

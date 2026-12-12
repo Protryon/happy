@@ -292,7 +292,7 @@ public enum AgentDefaults {
             keys = ["low", "medium", "high", "xhigh", "max"]
         case .codex:
             let byModel: [String: [String]] = [
-                "gpt-6.3-astra": ["low", "medium", "high", "xhigh", "max", "ultra"],
+                "gpt-6.3-astra": ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"],
                 "gpt-6.2-astra": ["low", "medium", "high", "xhigh", "max", "ultra"],
                 "gpt-6.2-sol": ["low", "medium", "high", "xhigh", "max", "ultra"],
                 "gpt-6-astra": ["low", "medium", "high", "xhigh", "max", "ultra"],

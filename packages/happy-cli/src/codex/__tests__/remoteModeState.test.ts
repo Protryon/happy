@@ -42,6 +42,19 @@ describe('CodexRemoteModeState', () => {
         expect(state.currentPermissionModeExplicitlySet).toBe(true);
     });
 
+    it('accepts the persistent effort gpt-6.3-astra publishes', () => {
+        const state = new CodexRemoteModeState({
+            permissionMode: 'safe-yolo',
+            model: 'gpt-6.3-astra',
+            effort: 'medium',
+        });
+
+        expect(state.resolve({ effort: 'persistent' })).toMatchObject({
+            effort: 'persistent',
+            effortResolution: { kind: 'updated' },
+        });
+    });
+
     it('keeps model and effort sticky during the abort safety reset', () => {
         const state = new CodexRemoteModeState({
             permissionMode: 'safe-yolo',

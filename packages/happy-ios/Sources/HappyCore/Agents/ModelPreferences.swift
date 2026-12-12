@@ -50,7 +50,7 @@ public struct ModelPreferences: Equatable, Sendable {
     }
 
     public static let defaultEffort = "medium"
-    static let efforts: Set<String> = ["off", "on", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]
+    static let efforts: Set<String> = ["off", "on", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"]
     static let permissionModes: Set<String> = ["auto", "workspace_write", "read_only", "full_access"]
     /// Under the daemon's 64 KiB value limit, as desktop caps it.
     static let memoryLimit = (entries: 256, bytes: 48 * 1024)

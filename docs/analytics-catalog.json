@@ -86,7 +86,8 @@
       "high",
       "xhigh",
       "max",
-      "ultra"
+      "ultra",
+      "persistent"
     ],
     "bucket_123": [
       "0",

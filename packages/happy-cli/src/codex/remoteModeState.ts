@@ -4,7 +4,7 @@ import type { ReasoningEffort } from './codexAppServerTypes';
 import { isRemoteCodexPermissionMode } from './executionPolicy';
 
 const VALID_REMOTE_EFFORTS: readonly ReasoningEffort[] = [
-    'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra',
+    'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent',
 ];
 
 type Resolution<T> =

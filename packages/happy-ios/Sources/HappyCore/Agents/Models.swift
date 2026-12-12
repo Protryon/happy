@@ -356,6 +356,7 @@ public struct ModelMenus: Equatable, Sendable {
         case "xhigh": "Extra High"
         case "max": "Maximum"
         case "ultra": "Ultra"
+        case "persistent": "Persistent"
         default: level.prefix(1).uppercased() + level.dropFirst()
         }
     }

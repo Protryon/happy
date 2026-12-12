@@ -269,8 +269,9 @@ export type SandboxMode = "read-only" | "workspace-write" | "danger-full-access"
 // Mirrors codex-rs `protocol/src/openai_models.rs` ReasoningEffort. `max` and
 // `ultra` are on the wire and in the model registry — gpt-5.6 sol/terra list
 // both, luna lists max — so stopping this union at `xhigh` silently dropped
-// every effort above it.
-export type ReasoningEffort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
+// every effort above it. `persistent` (gpt-6.3-astra) is Codex's 24-hour
+// persistent mode: an effort on the wire, with Codex adding the instructions.
+export type ReasoningEffort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra" | "persistent";
 export type ReasoningSummary = "auto" | "concise" | "detailed" | "none";
 export type TurnAbortReason = "interrupted" | "replaced" | "review_ended";
 

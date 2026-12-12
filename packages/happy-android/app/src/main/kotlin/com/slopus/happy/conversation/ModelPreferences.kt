@@ -126,7 +126,7 @@ data class ModelPreferences(
         const val DEFAULT_EFFORT = "medium"
         private const val MEMORY_ENTRIES = 256
         private const val MEMORY_BYTES = 48 * 1024
-        private val EFFORTS = setOf("off", "on", "minimal", "low", "medium", "high", "xhigh", "max", "ultra")
+        private val EFFORTS = setOf("off", "on", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent")
         private val ACCESS_MODES = setOf("auto", "workspace_write", "read_only", "full_access")
 
         private fun JsonElement?.text(): String? = (this as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotEmpty() }
