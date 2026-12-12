@@ -904,6 +904,14 @@ final class SessionComposerView: UIView, ChatComposerView, AgentInputCardDelegat
                 if elapsed < .milliseconds(300) {
                     try? await Task.sleep(for: .milliseconds(300) - elapsed)
                 }
+                // An agent still busy well after Stop (the stop did not
+                // take) gets Stop back instead of a spent, greyed button.
+                Task { [weak self] in
+                    try? await Task.sleep(for: .seconds(10))
+                    guard let self, self.stopRequested else { return }
+                    self.stopRequested = false
+                    self.applyConfiguration()
+                }
             } catch {
                 self?.stopRequested = false
                 self?.card.shakePrimary()

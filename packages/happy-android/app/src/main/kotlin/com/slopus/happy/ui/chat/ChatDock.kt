@@ -148,6 +148,14 @@ private fun ChatComposerFor(
     var stopRequested by remember { mutableStateOf(false) }
     var focusAsks by remember { mutableIntStateOf(0) }
     LaunchedEffect(showAbort) { if (!showAbort) stopRequested = false }
+    // An agent still busy well after Stop (the stop did not take) gets Stop back
+    // rather than a spent, greyed button until its turn ends on its own.
+    LaunchedEffect(stopRequested) {
+        if (stopRequested) {
+            delay(STOP_RETRY_AFTER_MS)
+            stopRequested = false
+        }
+    }
     val canAbort = sessionState != SessionState.Disconnected && metadata.rigCanAbort() && !stopRequested
     val blocked = session.isRig && state.thinking && metadata?.capabilities?.steering != true
     val primary = resolvePrimaryAction(
@@ -244,3 +252,4 @@ private fun ChatComposerFor(
 
 /** AgentInput.tsx: Stop's spinner shows at least this long. */
 private const val ABORT_MIN_SPINNER_MS = 300L
+private const val STOP_RETRY_AFTER_MS = 10_000L
