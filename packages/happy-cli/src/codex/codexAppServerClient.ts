@@ -1059,13 +1059,22 @@ export class CodexAppServerClient {
         this.resolvePendingTurn(aborted);
     }
 
+    /**
+     * A turn is running: one this client started and awaits, or one Codex
+     * reported starting on its own (a goal continuing, a steered prompt),
+     * which only `_turnId` records.
+     */
+    private hasRunningTurn(): boolean {
+        return this.hasPendingTurnCompletion() || this._turnId !== null;
+    }
+
     private async waitForTurnCompletion(timeoutMs: number): Promise<boolean> {
-        if (!this.hasPendingTurnCompletion()) {
+        if (!this.hasRunningTurn()) {
             return true;
         }
 
         const deadline = Date.now() + Math.max(0, timeoutMs);
-        while (this.hasPendingTurnCompletion()) {
+        while (this.hasRunningTurn()) {
             if (Date.now() >= deadline) {
                 return false;
             }
@@ -1082,9 +1091,10 @@ export class CodexAppServerClient {
         gracePeriodMs?: number;
         forceRestartOnTimeout?: boolean;
     }): Promise<{ hadActiveTurn: boolean; aborted: boolean; forcedRestart: boolean; resumedThread: boolean }> {
-        const hadActiveTurn = this.hasPendingTurnCompletion();
+        // A turn Codex started itself counts: Stop has to end it too, or the
+        // session stays busy and the app's Stop stays spent until it ends.
+        const hadActiveTurn = this.hasRunningTurn();
 
-        // No active turn pending in this client call-site.
         if (!hadActiveTurn) {
             return { hadActiveTurn: false, aborted: false, forcedRestart: false, resumedThread: false };
         }
@@ -1108,7 +1118,7 @@ export class CodexAppServerClient {
 
         logger.warn(`[CodexAppServer] interrupt did not settle turn in ${gracePeriodMs}ms; force-restarting app-server`);
         const pendingTurnId = this.pendingTurnCompletion?.turnId ?? this._turnId;
-        if (this.pendingTurnCompletion) {
+        if (this.pendingTurnCompletion || this._turnId) {
             this.eventHandler?.({
                 type: 'turn_aborted',
                 reason: 'interrupted',

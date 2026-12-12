@@ -481,6 +481,74 @@ describe('CodexAppServerClient sandbox integration', () => {
         await client.disconnect();
     });
 
+    it('stops a turn Codex started on its own (no prompt from this client)', async () => {
+        const requests: MockRpcMessage[] = [];
+        type CapturedEvent = { type: string; [key: string]: unknown };
+        let stdoutRef: (NodeJS.ReadableStream & { push: (chunk: string) => void }) | null = null;
+
+        const proc = createMockProcess({
+            pid: 2101,
+            onRequest: (msg, stdout) => {
+                requests.push(msg);
+                stdoutRef = stdout;
+                if (msg.method === 'thread/start' && msg.id != null) {
+                    setTimeout(() => {
+                        pushJsonLine(stdout, {
+                            id: msg.id,
+                            result: {
+                                thread: { id: 'thread-1', path: '/tmp/thread-1' },
+                                model: 'gpt-test',
+                                modelProvider: 'openai',
+                                cwd: '/tmp/project',
+                                approvalPolicy: 'on-request',
+                                sandbox: { type: 'readOnly' },
+                                reasoningEffort: null,
+                            },
+                        });
+                    }, 0);
+                }
+                if (msg.method === 'turn/interrupt' && msg.id != null) {
+                    setTimeout(() => {
+                        pushJsonLine(stdout, { id: msg.id, result: {} });
+                        pushJsonLine(stdout, {
+                            method: 'turn/completed',
+                            params: { threadId: 'thread-1', turn: { id: 'turn-goal', status: 'interrupted' } },
+                        });
+                    }, 0);
+                }
+            },
+        });
+        mockSpawn.mockImplementationOnce(() => proc);
+
+        const { CodexAppServerClient } = await import('./codexAppServerClient');
+        const client = new CodexAppServerClient();
+        const events: CapturedEvent[] = [];
+        client.setEventHandler((msg) => {
+            events.push(msg as CapturedEvent);
+        });
+
+        await client.connect();
+        await client.startThread({
+            model: 'gpt-test',
+            cwd: '/tmp/project',
+            approvalPolicy: 'on-request',
+            sandbox: 'read-only',
+        });
+
+        // A goal continuing: Codex starts the turn, not turn/start from us.
+        pushJsonLine(stdoutRef!, { method: 'turn/started', params: { threadId: 'thread-1', turn: { id: 'turn-goal' } } });
+        await waitFor(() => events.some((event) => event.type === 'task_started'));
+
+        const abortResult = await client.abortTurnWithFallback({ gracePeriodMs: 1000, forceRestartOnTimeout: true });
+
+        expect(abortResult).toEqual({ hadActiveTurn: true, aborted: true, forcedRestart: false, resumedThread: false });
+        expect(requests.find((msg) => msg.method === 'turn/interrupt')?.params).toEqual({ threadId: 'thread-1', turnId: 'turn-goal' });
+        expect(events).toContainEqual(expect.objectContaining({ type: 'turn_aborted', turn_id: 'turn-goal' }));
+        expect(client.turnId).toBeNull();
+
+        await client.disconnect();
+    });
+
     it('force-restarts promptly when turn interrupt RPC does not respond', async () => {
         const firstProcessRequests: MockRpcMessage[] = [];
         const secondProcessRequests: MockRpcMessage[] = [];
