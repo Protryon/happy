@@ -322,8 +322,28 @@ export interface GetAccountRateLimitsParams {
     excludeResetCreditDetails?: boolean;
 }
 
+/** A credit that refills the plan limits early (`account/rateLimitResetCredit/consume`). */
+export interface RateLimitResetCredit {
+    id: string;
+    resetType: string;
+    status: 'available' | 'redeeming' | 'redeemed' | 'unknown';
+    /** Unix seconds. */
+    grantedAt: number;
+    /** Unix seconds; null when it does not expire. */
+    expiresAt: number | null;
+    title: string | null;
+    description: string | null;
+}
+
+export interface RateLimitResetCreditsSummary {
+    availableCount: number;
+    /** Null when only the count is known; may hold fewer than `availableCount`. */
+    credits: RateLimitResetCredit[] | null;
+}
+
 export interface GetAccountRateLimitsResponse {
     rateLimits: RateLimitSnapshot;
+    rateLimitResetCredits?: RateLimitResetCreditsSummary | null;
 }
 export type TurnAbortReason = "interrupted" | "replaced" | "review_ended";
 

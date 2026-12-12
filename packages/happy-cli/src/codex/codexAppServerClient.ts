@@ -921,13 +921,12 @@ export class CodexAppServerClient {
      * The login's plan limits (`account/rateLimits/read`). Fails when Codex
      * is not signed in to a ChatGPT account (an API key has no plan limits).
      */
-    async readRateLimits(): Promise<RateLimitSnapshot> {
+    async readRateLimits(opts?: { resetCreditDetails?: boolean }): Promise<GetAccountRateLimitsResponse> {
         const params: GetAccountRateLimitsParams = {
             ...(this._threadId ? { threadId: this._threadId } : {}),
-            excludeResetCreditDetails: true,
+            excludeResetCreditDetails: !opts?.resetCreditDetails,
         };
-        const result = await this.request('account/rateLimits/read', params) as GetAccountRateLimitsResponse;
-        return result.rateLimits;
+        return await this.request('account/rateLimits/read', params) as GetAccountRateLimitsResponse;
     }
 
     /** Every model Codex offers this login's picker (`model/list`), all pages. */

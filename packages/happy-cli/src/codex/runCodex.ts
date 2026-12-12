@@ -4,7 +4,7 @@ import { ApiClient } from '@/api/api';
 import { CodexAppServerClient } from './codexAppServerClient';
 import type { ReasoningEffort } from './codexAppServerTypes';
 import { codexModelOptions } from './codexModels';
-import { codexPlanLabel, codexUsageWindows, mergeUsageWindows } from './codexUsage';
+import { codexPlanLabel, codexResetCreditLines, codexUsageWindows, mergeUsageWindows } from './codexUsage';
 import { formatUsageReply, isUsageCommand, usageReplyEnvelope, withUsageCommand } from '@/usage/usageReply';
 import type { UsageLimitWindow } from '@/api/types';
 import type { RateLimitSnapshot } from './codexAppServerTypes';
@@ -323,8 +323,11 @@ export async function runCodex(opts: {
     // answers, else the last limits it reported.
     const replyWithUsage = async () => {
         let note = 'Codex has not reported plan limits. They need a ChatGPT sign-in (`codex login`); an API key has none.';
+        let details: string[] = [];
         try {
-            applyRateLimits(await client.readRateLimits());
+            const result = await client.readRateLimits({ resetCreditDetails: true });
+            applyRateLimits(result.rateLimits);
+            details = codexResetCreditLines(result.rateLimitResetCredits, Date.now());
         } catch (error) {
             logger.debug('[Codex] /usage: account/rateLimits/read failed:', error);
             if (!client?.isConnected) note = 'Codex is still starting. Try /usage again in a moment.';
@@ -334,6 +337,7 @@ export async function runCodex(opts: {
             windows: usageWindows,
             plan: usagePlan,
             note,
+            details,
         })));
     };
 
@@ -881,7 +885,7 @@ export async function runCodex(opts: {
         // This login's models for the apps' in-session picker. Off the
         // startup path: a Codex too old for model/list just leaves the apps
         // on their built-in list.
-        void client.readRateLimits().then(applyRateLimits).catch((error) => {
+        void client.readRateLimits().then((result) => applyRateLimits(result.rateLimits)).catch((error) => {
             logger.debug('[codex]: account/rateLimits/read failed:', error);
         });
         void client.listModels().then((models) => {

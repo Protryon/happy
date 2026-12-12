@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { codexPlanLabel, codexUsageWindows, mergeUsageWindows } from './codexUsage';
+import { codexPlanLabel, codexResetCreditLines, codexUsageWindows, mergeUsageWindows } from './codexUsage';
 
 describe('codexUsageWindows', () => {
     it('maps the 5-hour and weekly windows onto the ids the apps read', () => {
@@ -47,6 +47,37 @@ describe('mergeUsageWindows', () => {
 describe('codexPlanLabel', () => {
     it('capitalizes the plan', () => {
         expect(codexPlanLabel('pro')).toBe('Pro');
+        expect(codexPlanLabel('prolite')).toBe('Pro Lite');
+        expect(codexPlanLabel('ultra')).toBe('Ultra');
         expect(codexPlanLabel(null)).toBeNull();
+    });
+});
+
+describe('codexResetCreditLines', () => {
+    const now = Date.parse('2026-12-12T12:00:00Z');
+    const credit = {
+        id: 'c1',
+        resetType: 'codexRateLimits',
+        status: 'available' as const,
+        grantedAt: now / 1000 - 86_400,
+        expiresAt: now / 1000 + 5 * 86_400,
+        title: 'Holiday reset',
+        description: null,
+    };
+
+    it('counts available credits and lists each with its expiry', () => {
+        expect(codexResetCreditLines({
+            availableCount: 2,
+            credits: [credit, { ...credit, id: 'c2', title: null, expiresAt: null }, { ...credit, id: 'c3', status: 'redeemed' }],
+        }, now)).toEqual([
+            '**Reset credits:** 2 available (a credit resets your Codex limits when you use it)',
+            '- Holiday reset · expires in 5d',
+            '- Reset credit · no expiry',
+        ]);
+    });
+
+    it('says when there are none, and nothing when Codex did not say', () => {
+        expect(codexResetCreditLines({ availableCount: 0, credits: [] }, now)).toEqual(['**Reset credits:** none available']);
+        expect(codexResetCreditLines(null, now)).toEqual([]);
     });
 });

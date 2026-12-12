@@ -53,6 +53,15 @@ describe('formatUsageReply', () => {
         ].join('\n'));
     });
 
+    it('adds agent details as their own block', () => {
+        expect(formatUsageReply({
+            agent: 'Codex',
+            now: NOW,
+            windows: [{ id: 'five_hour', utilization: 10 }],
+            details: ['**Reset credits:** 1 available'],
+        })).toBe('**Codex usage**\n\n- **5-hour:** 10% used\n\n**Reset credits:** 1 available');
+    });
+
     it('explains an empty report', () => {
         expect(formatUsageReply({ agent: 'Claude', windows: [], note: 'Send a message first.' }))
             .toBe('**Claude usage**\n\nSend a message first.');

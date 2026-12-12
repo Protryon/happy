@@ -63,20 +63,25 @@ function windowLine(window: UsageLimitWindow, now: number): string {
 /**
  * The reply's markdown: a heading naming the agent (and plan, when known),
  * one line per window, and `note` (why there is nothing) when there are none.
+ * `details` (an agent's extras, such as Codex's reset credits) follows as
+ * its own block.
  */
 export function formatUsageReply(opts: {
     agent: string;
     windows: UsageLimitWindow[];
     plan?: string | null;
     note?: string;
+    details?: string[];
     now?: number;
 }): string {
     const now = opts.now ?? Date.now();
     const heading = `**${opts.agent} usage**${opts.plan ? ` (${opts.plan})` : ''}`;
-    if (opts.windows.length === 0) {
-        return `${heading}\n\n${opts.note ?? 'No usage limits reported.'}`;
-    }
-    return `${heading}\n\n${opts.windows.map((window) => windowLine(window, now)).join('\n')}`;
+    const body = opts.windows.length === 0
+        ? opts.note ?? 'No usage limits reported.'
+        : opts.windows.map((window) => windowLine(window, now)).join('\n');
+    const blocks = [heading, body];
+    if (opts.details?.length) blocks.push(opts.details.join('\n'));
+    return blocks.join('\n\n');
 }
 
 /**

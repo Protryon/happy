@@ -10,9 +10,9 @@
 
 import type { UsageLimitWindow } from '@/api/types';
 import { synthesizeStatus } from '@/claude/utils/usageLimits';
-import { epochMs } from '@/usage/usageReply';
+import { epochMs, formatResetIn } from '@/usage/usageReply';
 
-import type { RateLimitSnapshot, RateLimitWindow } from './codexAppServerTypes';
+import type { RateLimitResetCreditsSummary, RateLimitSnapshot, RateLimitWindow } from './codexAppServerTypes';
 
 /** The id and label for a window `minutes` long. */
 function windowIdentity(minutes: number | null, slot: 'primary' | 'secondary'): { id: string; label?: string } {
@@ -56,8 +56,42 @@ export function mergeUsageWindows(current: UsageLimitWindow[], next: UsageLimitW
     return [...byId.values()];
 }
 
-/** "Plus" for `plus`; null when Codex does not say. */
+const PLAN_LABELS: Record<string, string> = {
+    free: 'Free',
+    go: 'Go',
+    plus: 'Plus',
+    pro: 'Pro',
+    prolite: 'Pro Lite',
+    team: 'Team',
+    business: 'Business',
+    enterprise: 'Enterprise',
+    edu: 'Edu',
+};
+
+/** "Pro Lite" for `prolite`; an unknown plan capitalized; null when Codex does not say. */
 export function codexPlanLabel(planType: string | null | undefined): string | null {
     if (!planType) return null;
-    return planType.charAt(0).toUpperCase() + planType.slice(1);
+    return PLAN_LABELS[planType] ?? planType.charAt(0).toUpperCase() + planType.slice(1);
+}
+
+/**
+ * Codex's reset credits (each refills the plan limits early) as reply lines:
+ * how many are available, then each available one with its name and expiry.
+ * Empty when Codex did not say.
+ */
+export function codexResetCreditLines(summary: RateLimitResetCreditsSummary | null | undefined, now: number): string[] {
+    if (!summary) return [];
+    const count = Number(summary.availableCount);
+    if (!Number.isFinite(count) || count <= 0) return ['**Reset credits:** none available'];
+    const lines = [`**Reset credits:** ${count} available (a credit resets your Codex limits when you use it)`];
+    for (const credit of summary.credits ?? []) {
+        if (credit.status !== 'available') continue;
+        const name = credit.title || 'Reset credit';
+        const expiresAt = epochMs(credit.expiresAt);
+        const expiry = expiresAt === null
+            ? 'no expiry'
+            : expiresAt <= now ? 'expired' : `expires ${formatResetIn(expiresAt, now)}`;
+        lines.push(`- ${name} · ${expiry}`);
+    }
+    return lines;
 }
