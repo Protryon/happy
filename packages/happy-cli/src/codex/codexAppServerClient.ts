@@ -30,6 +30,9 @@ import type {
     CodexModel,
     ModelListParams,
     ModelListResponse,
+    GetAccountRateLimitsParams,
+    GetAccountRateLimitsResponse,
+    RateLimitSnapshot,
     RollbackConversationParams,
     RollbackConversationResponse,
     InjectItemsParams,
@@ -261,10 +264,15 @@ export class CodexAppServerClient {
     // Handlers set by the consumer (runCodex.ts)
     private eventHandler: ((msg: EventMsg) => void) | null = null;
     private approvalHandler: ApprovalHandler | null = null;
+    private rateLimitsHandler: ((snapshot: RateLimitSnapshot) => void) | null = null;
 
     constructor(sandboxConfig?: SandboxConfig, envOverlay: Record<string, string> = {}) {
         this.sandboxConfig = sandboxConfig;
         this.envOverlay = envOverlay;
+    }
+
+    get isConnected(): boolean {
+        return this.connected;
     }
 
     get threadId(): string | null {
@@ -285,6 +293,11 @@ export class CodexAppServerClient {
 
     setApprovalHandler(handler: ApprovalHandler): void {
         this.approvalHandler = handler;
+    }
+
+    /** Codex's rolling plan-limit updates (`account/rateLimits/updated`). */
+    setRateLimitsHandler(handler: (snapshot: RateLimitSnapshot) => void): void {
+        this.rateLimitsHandler = handler;
     }
 
     private extractTurnId(params: any): string | null {
@@ -902,6 +915,19 @@ export class CodexAppServerClient {
         });
         logger.debug('[CodexAppServer] Thread forked:', opts.threadId, '->', this._threadId);
         return { threadId: result.thread.id, model: result.model, thread: result.thread };
+    }
+
+    /**
+     * The login's plan limits (`account/rateLimits/read`). Fails when Codex
+     * is not signed in to a ChatGPT account (an API key has no plan limits).
+     */
+    async readRateLimits(): Promise<RateLimitSnapshot> {
+        const params: GetAccountRateLimitsParams = {
+            ...(this._threadId ? { threadId: this._threadId } : {}),
+            excludeResetCreditDetails: true,
+        };
+        const result = await this.request('account/rateLimits/read', params) as GetAccountRateLimitsResponse;
+        return result.rateLimits;
     }
 
     /** Every model Codex offers this login's picker (`model/list`), all pages. */
@@ -1558,6 +1584,11 @@ export class CodexAppServerClient {
                     this._turnId = null;
                 }
             }
+            return;
+        }
+
+        if (method === 'account/rateLimits/updated') {
+            if (params?.rateLimits) this.rateLimitsHandler?.(params.rateLimits);
             return;
         }
 

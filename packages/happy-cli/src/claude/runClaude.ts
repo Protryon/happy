@@ -11,6 +11,7 @@ import { EnhancedMode, PermissionMode } from './loop';
 import { MessageQueue2 } from '@/utils/MessageQueue2';
 import { hashObject } from '@/utils/deterministicJson';
 import { parseSpecialCommand } from '@/parsers/specialCommands';
+import { formatUsageReply, isUsageCommand, usageReplyEnvelope } from '@/usage/usageReply';
 import { getEnvironmentInfo } from '@/ui/doctor';
 import { configuration } from '@/configuration';
 import { notifyDaemonSessionStarted } from '@/daemon/controlClient';
@@ -814,6 +815,19 @@ export async function runClaude(credentials: Credentials, options: StartOptions 
             logger.debug('[start] Detected /clear command');
             messageQueue.pushIsolateAndClear(specialCommand.originalMessage || message.content.text, currentEnhancedMode(), attachmentsForThisMessage);
             logger.debugLargeJson('[start] /clear command pushed to queue:', message);
+            return;
+        }
+
+        // `/usage` in remote mode: answered from the plan limits Claude has
+        // reported. In local mode Claude Code shows its own.
+        if (isUsageCommand(message.content.text) && currentRunMode !== 'local') {
+            logger.debug('[start] Detected /usage command in remote mode');
+            const usageLimits = session.getAgentState()?.usageLimits;
+            session.sendSessionProtocolMessage(usageReplyEnvelope(formatUsageReply({
+                agent: 'Claude',
+                windows: usageLimits?.windows ?? [],
+                note: 'Claude reports plan limits after its first reply in this session. Send a message, then try /usage again. (An API key has no plan limits.)',
+            })));
             return;
         }
 

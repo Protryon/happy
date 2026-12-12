@@ -1,0 +1,63 @@
+/**
+ * Codex plan limits in Happy's usage shape.
+ *
+ * Codex reports a login's limits as a snapshot with a `primary` and a
+ * `secondary` window (`account/rateLimits/read`, then sparse
+ * `account/rateLimits/updated` notifications). Each becomes a
+ * `UsageLimitWindow` keyed by its length, so the 5-hour and weekly windows
+ * land on the ids the apps' composer already reads (`five_hour`, `seven_day`).
+ */
+
+import type { UsageLimitWindow } from '@/api/types';
+import { synthesizeStatus } from '@/claude/utils/usageLimits';
+import { epochMs } from '@/usage/usageReply';
+
+import type { RateLimitSnapshot, RateLimitWindow } from './codexAppServerTypes';
+
+/** The id and label for a window `minutes` long. */
+function windowIdentity(minutes: number | null, slot: 'primary' | 'secondary'): { id: string; label?: string } {
+    if (minutes === 300) return { id: 'five_hour' };
+    if (minutes === 10_080) return { id: 'seven_day' };
+    if (minutes === null || !Number.isFinite(minutes) || minutes <= 0) {
+        return { id: slot, label: slot === 'primary' ? 'Short-term' : 'Long-term' };
+    }
+    if (minutes % 1440 === 0) return { id: `${minutes}m`, label: `${minutes / 1440}-day` };
+    if (minutes % 60 === 0) return { id: `${minutes}m`, label: `${minutes / 60}-hour` };
+    return { id: `${minutes}m`, label: `${minutes}-minute` };
+}
+
+function toWindow(window: RateLimitWindow, slot: 'primary' | 'secondary'): UsageLimitWindow {
+    const utilization = Number.isFinite(window.usedPercent)
+        ? Math.min(100, Math.max(0, window.usedPercent))
+        : null;
+    return {
+        ...windowIdentity(window.windowDurationMins, slot),
+        utilization,
+        resetsAt: epochMs(window.resetsAt),
+        status: synthesizeStatus(utilization),
+    };
+}
+
+/** The snapshot's windows, shortest first; a null window is left out. */
+export function codexUsageWindows(snapshot: RateLimitSnapshot): UsageLimitWindow[] {
+    const windows: UsageLimitWindow[] = [];
+    if (snapshot.primary) windows.push(toWindow(snapshot.primary, 'primary'));
+    if (snapshot.secondary) windows.push(toWindow(snapshot.secondary, 'secondary'));
+    return windows;
+}
+
+/**
+ * `next`'s windows over `current`'s: an update names only what changed, so a
+ * window it leaves out keeps its last value.
+ */
+export function mergeUsageWindows(current: UsageLimitWindow[], next: UsageLimitWindow[]): UsageLimitWindow[] {
+    const byId = new Map(current.map((window) => [window.id, window]));
+    for (const window of next) byId.set(window.id, window);
+    return [...byId.values()];
+}
+
+/** "Plus" for `plus`; null when Codex does not say. */
+export function codexPlanLabel(planType: string | null | undefined): string | null {
+    if (!planType) return null;
+    return planType.charAt(0).toUpperCase() + planType.slice(1);
+}

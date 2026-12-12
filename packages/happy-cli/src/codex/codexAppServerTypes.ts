@@ -298,6 +298,33 @@ export interface ModelListResponse {
     data: CodexModel[];
     nextCursor: string | null;
 }
+
+// --- account/rateLimits (codex-rs app-server protocol v2), the fields Happy reads ---
+
+export interface RateLimitWindow {
+    usedPercent: number;
+    windowDurationMins: number | null;
+    /** Unix seconds. */
+    resetsAt: number | null;
+}
+
+/** Fields may be null in an `account/rateLimits/updated` update: unknown, not cleared. */
+export interface RateLimitSnapshot {
+    limitId: string | null;
+    limitName: string | null;
+    primary: RateLimitWindow | null;
+    secondary: RateLimitWindow | null;
+    planType: string | null;
+}
+
+export interface GetAccountRateLimitsParams {
+    threadId?: string | null;
+    excludeResetCreditDetails?: boolean;
+}
+
+export interface GetAccountRateLimitsResponse {
+    rateLimits: RateLimitSnapshot;
+}
 export type TurnAbortReason = "interrupted" | "replaced" | "review_ended";
 
 export type ImageDetail = "auto" | "low" | "high";

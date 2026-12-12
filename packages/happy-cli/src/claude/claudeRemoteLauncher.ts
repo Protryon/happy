@@ -20,6 +20,7 @@ import { getAskUserQuestionToolCallIds } from "./utils/questionNotification";
 import { launchFailureMessage } from "./utils/launchFailureMessage";
 import { cleanupStdinAfterInk } from "@/utils/terminalStdinCleanup";
 import type { ContentBlockParam } from '@anthropic-ai/sdk/resources';
+import { withUsageCommand } from '@/usage/usageReply';
 
 interface PermissionsField {
     date: number;
@@ -392,7 +393,7 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
                         session.client.updateMetadata((currentMetadata) => ({
                             ...currentMetadata,
                             tools: metadata.tools,
-                            slashCommands: metadata.slashCommands,
+                            slashCommands: metadata.slashCommands && withUsageCommand(metadata.slashCommands),
                             mcpServers: metadata.mcpServers,
                             skills: metadata.skills,
                             // The model this turn runs: what the app's model chip shows while it has no pick.

@@ -4,6 +4,10 @@ import { ApiClient } from '@/api/api';
 import { CodexAppServerClient } from './codexAppServerClient';
 import type { ReasoningEffort } from './codexAppServerTypes';
 import { codexModelOptions } from './codexModels';
+import { codexPlanLabel, codexUsageWindows, mergeUsageWindows } from './codexUsage';
+import { formatUsageReply, isUsageCommand, usageReplyEnvelope, withUsageCommand } from '@/usage/usageReply';
+import type { UsageLimitWindow } from '@/api/types';
+import type { RateLimitSnapshot } from './codexAppServerTypes';
 import { CodexPermissionHandler } from './utils/permissionHandler';
 import { ReasoningProcessor } from './utils/reasoningProcessor';
 import { DiffProcessor } from './utils/diffProcessor';
@@ -183,6 +187,7 @@ export async function runCodex(opts: {
         metadata.skills = skillCommands;
         metadata.slashCommands = Array.from(new Set([...(metadata.slashCommands ?? []), ...skillCommands]));
     }
+    metadata.slashCommands = withUsageCommand(metadata.slashCommands);
 
     // Check for session reconnection env vars (set by daemon for resume-in-place)
     const reconnectEnv = consumeReconnectEnvironment();
@@ -301,7 +306,42 @@ export async function runCodex(opts: {
         logger.debug('[Codex] Reset current mode defaults after abort');
     };
 
+    // The login's plan limits: seeded after connecting, kept current by
+    // Codex's updates, and mirrored into agent state for the apps' composer.
+    let usageWindows: UsageLimitWindow[] = [];
+    let usagePlan: string | null = null;
+    const applyRateLimits = (snapshot: RateLimitSnapshot) => {
+        usageWindows = mergeUsageWindows(usageWindows, codexUsageWindows(snapshot));
+        usagePlan = codexPlanLabel(snapshot.planType) ?? usagePlan;
+        const windows = usageWindows;
+        session.updateAgentState((currentState) => ({
+            ...currentState,
+            usageLimits: { capturedAt: Date.now(), windows },
+        }));
+    };
+    // `/usage`: answered here, never sent to Codex. A fresh read when Codex
+    // answers, else the last limits it reported.
+    const replyWithUsage = async () => {
+        let note = 'Codex has not reported plan limits. They need a ChatGPT sign-in (`codex login`); an API key has none.';
+        try {
+            applyRateLimits(await client.readRateLimits());
+        } catch (error) {
+            logger.debug('[Codex] /usage: account/rateLimits/read failed:', error);
+            if (!client?.isConnected) note = 'Codex is still starting. Try /usage again in a moment.';
+        }
+        session.sendSessionProtocolMessage(usageReplyEnvelope(formatUsageReply({
+            agent: 'Codex',
+            windows: usageWindows,
+            plan: usagePlan,
+            note,
+        })));
+    };
+
     const handleUserMessage = createSerialAsyncHandler<UserMessage>(async (message) => {
+        if (isUsageCommand(message.content.text)) {
+            void replyWithUsage();
+            return;
+        }
         const attachmentsForThisMessage = await session.drainAttachmentsForUserMessage();
 
         const modeResolution = remoteModeState.resolve(message.meta);
@@ -691,6 +731,7 @@ export async function runCodex(opts: {
     });
 
     // Event handler: same EventMsg types as the legacy MCP server — no changes needed
+    client.setRateLimitsHandler(applyRateLimits);
     client.setEventHandler((msg) => {
         logger.debug(`[Codex] Event: ${JSON.stringify(msg)}`);
         const isSubagentScopedEvent = hasCodexSubagentReference(msg as Record<string, unknown>);
@@ -840,6 +881,9 @@ export async function runCodex(opts: {
         // This login's models for the apps' in-session picker. Off the
         // startup path: a Codex too old for model/list just leaves the apps
         // on their built-in list.
+        void client.readRateLimits().then(applyRateLimits).catch((error) => {
+            logger.debug('[codex]: account/rateLimits/read failed:', error);
+        });
         void client.listModels().then((models) => {
             const codexModels = codexModelOptions(models);
             if (codexModels.length > 0) {

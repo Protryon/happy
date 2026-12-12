@@ -33,6 +33,8 @@ import {
 } from './sessionConfigMetadata';
 import type { SessionConfigOption, SessionModeState, SessionModelState } from '@agentclientprotocol/sdk';
 import { agentAccountMetadata, isAccountAgent, sessionAgentAccount } from '@/agentAccounts/agentAccounts';
+import { readAgyUsage } from '@/agy/agyUsage';
+import { formatUsageReply, isUsageCommand, usageReplyEnvelope, withUsageCommand } from '@/usage/usageReply';
 
 const ACP_EVENT_PREVIEW_CHARS = 240;
 const ACP_RAW_PREVIEW_CHARS = 2000;
@@ -971,7 +973,7 @@ export async function runAcp(opts: {
       }
       session.updateMetadata((currentMetadata) => ({
         ...currentMetadata,
-        slashCommands: commandNames,
+        slashCommands: flavor === 'agy' ? withUsageCommand(commandNames) : commandNames,
       }));
     }
 
@@ -1110,6 +1112,19 @@ export async function runAcp(opts: {
 
   session.onUserMessage((message) => {
     if (!message.content.text) {
+      return;
+    }
+
+    // `/usage` on agy: answered from `agy usage` under this session's login,
+    // never sent to the agent.
+    if (flavor === 'agy' && isUsageCommand(message.content.text)) {
+      void readAgyUsage(agentAccount?.env).then((windows) => {
+        session.sendSessionProtocolMessage(usageReplyEnvelope(formatUsageReply({
+          agent: 'agy',
+          windows: windows ?? [],
+          note: 'agy did not report its quota. Check that `agy usage` works on this computer.',
+        })));
+      });
       return;
     }
 
