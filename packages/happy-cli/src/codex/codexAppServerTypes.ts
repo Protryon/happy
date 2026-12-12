@@ -273,6 +273,31 @@ export type SandboxMode = "read-only" | "workspace-write" | "danger-full-access"
 // persistent mode: an effort on the wire, with Codex adding the instructions.
 export type ReasoningEffort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra" | "persistent";
 export type ReasoningSummary = "auto" | "concise" | "detailed" | "none";
+
+// --- model/list (codex-rs app-server protocol v2), the fields Happy reads ---
+
+export interface ModelListParams {
+    cursor?: string | null;
+    limit?: number | null;
+    includeHidden?: boolean | null;
+}
+
+export interface CodexModel {
+    id: string;
+    model: string;
+    displayName: string;
+    description: string;
+    hidden: boolean;
+    isDefault: boolean;
+    /** An open string on the wire: new efforts (`persistent`) arrive without a protocol change. */
+    defaultReasoningEffort: string;
+    supportedReasoningEfforts: Array<{ reasoningEffort: string; description: string }>;
+}
+
+export interface ModelListResponse {
+    data: CodexModel[];
+    nextCursor: string | null;
+}
 export type TurnAbortReason = "interrupted" | "replaced" | "review_ended";
 
 export type ImageDetail = "auto" | "low" | "high";

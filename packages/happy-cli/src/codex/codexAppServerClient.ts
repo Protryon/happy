@@ -27,6 +27,9 @@ import type {
     ForkConversationResponse,
     ReadConversationParams,
     ReadConversationResponse,
+    CodexModel,
+    ModelListParams,
+    ModelListResponse,
     RollbackConversationParams,
     RollbackConversationResponse,
     InjectItemsParams,
@@ -899,6 +902,19 @@ export class CodexAppServerClient {
         });
         logger.debug('[CodexAppServer] Thread forked:', opts.threadId, '->', this._threadId);
         return { threadId: result.thread.id, model: result.model, thread: result.thread };
+    }
+
+    /** Every model Codex offers this login's picker (`model/list`), all pages. */
+    async listModels(): Promise<CodexModel[]> {
+        const models: CodexModel[] = [];
+        let cursor: string | null = null;
+        do {
+            const params: ModelListParams = { cursor, includeHidden: false };
+            const page = await this.request('model/list', params) as ModelListResponse;
+            models.push(...page.data);
+            cursor = page.nextCursor;
+        } while (cursor);
+        return models;
     }
 
     async readThread(opts: {

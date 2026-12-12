@@ -29,6 +29,7 @@ import {
     ForkSourceMissingError,
 } from '@/claude/utils/claudeSessionFork';
 import { CodexAppServerClient } from '@/codex/codexAppServerClient';
+import { fetchCodexModelOptions } from '@/codex/codexModels';
 import {
     CodexForkRewindPointNotFoundError,
     forkCodexThread,
@@ -168,6 +169,9 @@ export class ApiMachineClient {
     private socket!: Socket<ServerToDaemonEvents, DaemonToServerEvents>;
     private keepAliveInterval: NodeJS.Timeout | null = null;
     private lastKnownCLIAvailability: CLIAvailability | null = null;
+    /** When Codex was last asked for its models; null while it has not been, or Codex was missing. */
+    private codexModelsCheckedAt: number | null = null;
+    private codexModelsInFlight = false;
     private lastKnownResumeSupport: ResumeSupport | null = null;
     private rpcHandlerManager: RpcHandlerManager;
     private resumeSessionHandler: ((sessionId: string, options?: ResumeSessionOptions) => Promise<SpawnSessionResult>) | null = null;
@@ -688,7 +692,38 @@ export class ApiMachineClient {
                 logger.debug('[API MACHINE] Failed to update machine capabilities:', err);
             });
         }
+
+        this.refreshCodexModels(newAvailability.codex);
     }
+
+    /**
+     * Publishes the machine's Codex models (`codexModels`) for the apps'
+     * new-session picker: when the daemon starts, when Codex is installed,
+     * and every few hours after, which picks up a Codex upgrade's new models.
+     * Only a list that changed is written.
+     */
+    private refreshCodexModels(codexAvailable: boolean): void {
+        if (!codexAvailable) {
+            this.codexModelsCheckedAt = null;
+            return;
+        }
+        const due = this.codexModelsCheckedAt === null
+            || Date.now() - this.codexModelsCheckedAt >= ApiMachineClient.CODEX_MODELS_REFRESH_MS;
+        if (!due || this.codexModelsInFlight) return;
+        this.codexModelsInFlight = true;
+        this.codexModelsCheckedAt = Date.now();
+        void fetchCodexModelOptions().then((codexModels) => {
+            if (!codexModels?.length) return;
+            if (JSON.stringify(codexModels) === JSON.stringify(this.machine.metadata?.codexModels ?? null)) return;
+            return this.updateMachineMetadata((metadata) => ({ ...(metadata || {} as any), codexModels }));
+        }).catch((err) => {
+            logger.debug('[API MACHINE] Failed to publish Codex models:', err);
+        }).finally(() => {
+            this.codexModelsInFlight = false;
+        });
+    }
+
+    private static readonly CODEX_MODELS_REFRESH_MS = 6 * 60 * 60 * 1000;
 
     private startKeepAlive() {
         this.stopKeepAlive();

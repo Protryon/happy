@@ -131,6 +131,20 @@ export type Session = {
 }
 
 /**
+ * One Codex model as the apps' pickers list it: `id` is what a session sends
+ * back as its model, `efforts` the reasoning efforts it runs, in Codex's order.
+ */
+export const CodexModelOptionSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  description: z.string().optional(),
+  efforts: z.array(z.string()),
+  defaultEffort: z.string().optional(),
+})
+
+export type CodexModelOption = z.infer<typeof CodexModelOptionSchema>
+
+/**
  * Machine metadata - static information (rarely changes)
  */
 export const MachineMetadataSchema = z.object({
@@ -167,6 +181,11 @@ export const MachineMetadataSchema = z.object({
     id: z.string(),
     label: z.string(),
   }))).optional(),
+  /**
+   * The Codex models the machine's own login offers (`model/list`), for the
+   * new-session picker. Absent until the daemon has asked Codex once.
+   */
+  codexModels: z.array(CodexModelOptionSchema).optional(),
 })
 
 export type MachineMetadata = z.infer<typeof MachineMetadataSchema>
@@ -362,6 +381,12 @@ export type Metadata = {
    */
   agentAccountId?: string
   agentAccountLabel?: string
+  /**
+   * The Codex models this session's login offers (`model/list`), with the
+   * efforts each runs. Apps use it over their built-in list, so a model Codex
+   * adds shows without an app release.
+   */
+  codexModels?: CodexModelOption[]
 };
 
 export type UsageLimitWindowStatus = 'allowed' | 'allowed_warning' | 'rejected'

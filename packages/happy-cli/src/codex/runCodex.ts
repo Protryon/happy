@@ -3,6 +3,7 @@ import React from "react";
 import { ApiClient } from '@/api/api';
 import { CodexAppServerClient } from './codexAppServerClient';
 import type { ReasoningEffort } from './codexAppServerTypes';
+import { codexModelOptions } from './codexModels';
 import { CodexPermissionHandler } from './utils/permissionHandler';
 import { ReasoningProcessor } from './utils/reasoningProcessor';
 import { DiffProcessor } from './utils/diffProcessor';
@@ -835,6 +836,18 @@ export async function runCodex(opts: {
         logger.debug('[codex]: client.connect begin');
         await client.connect();
         logger.debug('[codex]: client.connect done');
+
+        // This login's models for the apps' in-session picker. Off the
+        // startup path: a Codex too old for model/list just leaves the apps
+        // on their built-in list.
+        void client.listModels().then((models) => {
+            const codexModels = codexModelOptions(models);
+            if (codexModels.length > 0) {
+                session.updateMetadata((currentMetadata) => ({ ...currentMetadata, codexModels }));
+            }
+        }).catch((error) => {
+            logger.debug('[codex]: model/list failed:', error);
+        });
 
         if (opts.resumeThreadId) {
             await resumeExistingThread({
