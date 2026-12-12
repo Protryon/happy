@@ -229,4 +229,59 @@ class NewSessionOptionsTest {
         val draft = NewSessionDraft(selectedMachineId = "m3", agentAccount = "work")
         assertEquals("work", NewSessionDraft.parse(draft.toJson().toString())?.agentAccount)
     }
+
+    // Codex's own model list for the computer's login (`codexModels` in machine metadata).
+    private val codexBox = machine(
+        "m4",
+        machineMetadata {
+            put("displayName", "Codex box")
+            cliAvailability(claude = true, codex = true)
+            putJsonArray("codexModels") {
+                addJsonObject {
+                    put("id", "gpt-7-nova"); put("name", "GPT-7 Nova"); put("description", "Our newest model, in a long sentence.")
+                    putJsonArray("efforts") { add("low"); add("persistent") }
+                    put("defaultEffort", "low")
+                }
+                addJsonObject { put("id", "gpt-6.3-astra"); put("name", "GPT-6.3 Astra"); put("description", "Our most capable and intuitive model.") }
+                addJsonObject { put("id", "gpt-6.1-sol"); put("name", "GPT-6.1 Sol") }
+                addJsonObject { put("name", "No id") }
+            }
+        },
+        activeAt = 9,
+    )
+
+    private fun codexDraft(machineId: String, model: String? = null) =
+        NewSessionDraft(selectedMachineId = machineId, agentType = AgentType.Codex, pickedAgentType = AgentType.Codex, modelMode = model)
+
+    @Test fun aNewCodexSessionListsTheModelsItsComputerPublished() {
+        val options = resolve(codexDraft("m4"), machines = listOf(codexBox))
+        val models = options.models.single().options
+        assertEquals(listOf("gpt-7-nova", "gpt-6.3-astra", "gpt-6.1-sol"), models.map { it.key })
+        assertEquals(listOf("GPT-7 Nova", "GPT-6.3 Astra", "GPT-6.1 Sol"), models.map { it.name })
+        // Codex's sentences stay out; a model the app knows keeps its short note.
+        assertEquals(listOf(null, "most capable", null), models.map { it.description })
+        // The configured default still resolves.
+        assertEquals("gpt-6.1-sol", options.model?.key)
+    }
+
+    @Test fun aNewCodexSessionTakesThePickedModelsPublishedEfforts() {
+        val nova = resolve(codexDraft("m4", "gpt-7-nova"), machines = listOf(codexBox))
+        assertEquals("gpt-7-nova", nova.model?.key)
+        assertEquals(listOf("low" to "Low", "persistent" to "Persistent"), nova.efforts.map { it.key to it.name })
+        // Published without levels: the app's own for the model.
+        val astra = resolve(codexDraft("m4", "gpt-6.3-astra"), machines = listOf(codexBox))
+        assertEquals(listOf("low", "medium", "high", "xhigh", "max", "ultra", "persistent"), astra.efforts.map { it.key })
+    }
+
+    @Test fun aComputerThatPublishedNoCodexListOffersTheAppsOwn() {
+        val options = resolve(codexDraft("m1"))
+        assertEquals(
+            com.slopus.happy.model.settings.ModeOptions.modelModes("codex").map { it.key },
+            options.models.single().options.map { it.key },
+        )
+        assertEquals("most capable", options.models.single().options.first().description)
+        // A Claude session on the Codex box is untouched by Codex's list.
+        val claude = resolve(NewSessionDraft(selectedMachineId = "m4"), machines = listOf(codexBox))
+        assertTrue(claude.models.single().options.none { it.key == "gpt-7-nova" })
+    }
 }

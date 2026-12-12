@@ -180,4 +180,32 @@ class MetadataParsingTest {
         assertEquals(SessionState.Thinking, resolveSessionState(AgentAttention.None, thinking = true, isOnline = true))
         assertEquals(SessionState.Waiting, resolveSessionState(AgentAttention.None, thinking = false, isOnline = true))
     }
+
+    @Test
+    fun codexModelsAreReadLeniently() {
+        val list = """[
+            {"id":"gpt-7-nova","name":"GPT-7 Nova","description":"Our newest model.","efforts":["low","persistent"],"defaultEffort":"low"},
+            {"id":"gpt-6-luna","name":"GPT-6 Luna","efforts":"high"},
+            {"id":"gpt-6-sol","name":"GPT-6 Sol","efforts":["low",3,"high"]},
+            {"id":"gpt-7-nova","name":"Again"},
+            {"id":"","name":"Blank"},{"name":"No id"},{"id":"no-name"},{"id":1,"name":"Number"},null,"junk"
+        ]"""
+        val session = SessionMetadata.parse("""{"path":"/r","host":"h","flavor":"codex","codexModels":$list}""")!!
+        val models = session.codexModels!!
+        assertEquals(listOf("gpt-7-nova", "gpt-6-luna", "gpt-6-sol"), models.map { it.id })
+        assertEquals(CodexModelOption("gpt-7-nova", "GPT-7 Nova", "Our newest model.", listOf("low", "persistent"), "low"), models[0])
+        // Levels that aren't a list are none; the strings of a mixed one are kept.
+        assertNull(models[1].efforts)
+        assertEquals(listOf("low", "high"), models[2].efforts)
+
+        val machine = MachineMetadata.parse(
+            """{"host":"h","platform":"linux","happyCliVersion":"1","homeDir":"/h","happyHomeDir":"/h/.happy","codexModels":$list}""",
+        )!!
+        assertEquals(models, machine.codexModels)
+
+        // Absent, or not a list: no list, and the document still reads.
+        assertNull(SessionMetadata.parse("""{"path":"/r","host":"h"}""")!!.codexModels)
+        assertNull(SessionMetadata.parse("""{"path":"/r","host":"h","codexModels":{"id":"x"}}""")!!.codexModels)
+        assertNull(MachineMetadata.parse("""{"host":"h","platform":"linux","happyCliVersion":"1","homeDir":"/h","happyHomeDir":"/h/.happy","codexModels":7}""")!!.codexModels)
+    }
 }

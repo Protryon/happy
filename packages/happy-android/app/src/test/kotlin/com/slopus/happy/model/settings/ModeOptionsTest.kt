@@ -1,6 +1,7 @@
 package com.slopus.happy.model.settings
 
 import com.slopus.happy.R
+import com.slopus.happy.model.CodexModelOption
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -117,5 +118,52 @@ class ModeOptionsTest {
         assertEquals(emptyList<ModeOption>(), ModeOptions.effortLevelsForModel("agy", "Orchestrator (Carbon)"))
         assertEquals(emptyList<ModeOption>(), ModeOptions.effortLevelsForModel("agy", "GPT-OSS 120B (Medium)"))
         assertEquals(emptyList<ModeOption>(), ModeOptions.effortLevelsForModel("gemini", "gemini-2.5-pro"))
+    }
+
+    // Codex's own list (`codexModels`), as its CLI publishes it.
+    private val liveCodex = listOf(
+        CodexModelOption("gpt-7-nova", "GPT-7 Nova", "Our newest model, with a long sentence about it.", listOf("low", "persistent"), "low"),
+        CodexModelOption("gpt-6.3-astra", "GPT-6.3 Astra", "Our most capable and intuitive model.", listOf("low", "medium", "high")),
+        CodexModelOption("gpt-6-luna", "GPT-6 Luna", null, null),
+    )
+
+    @Test
+    fun codexListsItsPublishedModelsByTheirNamesWithTheShortNotesKept() {
+        val models = ModeOptions.modelModes("codex", liveCodex)
+        assertEquals(listOf("gpt-7-nova", "gpt-6.3-astra", "gpt-6-luna"), models.map { it.key })
+        assertEquals(listOf("GPT-7 Nova", "GPT-6.3 Astra", "GPT-6 Luna"), models.map { it.name })
+        // Codex's sentences are never shown: a known model keeps the app's note, a new one has none.
+        assertEquals(listOf(null, "most capable", null), models.map { it.description })
+    }
+
+    @Test
+    fun codexWithoutAPublishedListKeepsTheBuiltInOne() {
+        val builtIn = ModeOptions.modelModes("codex")
+        assertEquals("gpt-6.3-astra", builtIn.first().key)
+        assertEquals("most capable", builtIn.first().description)
+        assertEquals(builtIn, ModeOptions.modelModes("codex", emptyList()))
+        assertEquals(builtIn, ModeOptions.codexModelModes(null))
+        // Another harness never reads Codex's list.
+        assertEquals(ModeOptions.modelModes("claude"), ModeOptions.modelModes("claude", liveCodex))
+    }
+
+    @Test
+    fun codexEffortsComeFromThePublishedListThenTheBuiltInOnes() {
+        assertEquals(listOf("low", "persistent"), ModeOptions.effortLevelsForModel("codex", "gpt-7-nova", liveCodex).map { it.key })
+        assertEquals(listOf("Low", "Persistent"), ModeOptions.effortLevelsForModel("codex", "gpt-7-nova", liveCodex).map { it.name })
+        // The published levels win over the built-in ones for a model the app knows.
+        assertEquals(listOf("low", "medium", "high"), ModeOptions.effortLevelsForModel("codex", "gpt-6.3-astra", liveCodex).map { it.key })
+        // A model published without levels, or not published, takes the app's own.
+        assertEquals(listOf("low", "medium", "high", "xhigh", "max"), ModeOptions.effortLevelsForModel("codex", "gpt-6-luna", liveCodex).map { it.key })
+        assertEquals(listOf("low", "medium", "high", "xhigh", "max", "ultra"), ModeOptions.effortLevelsForModel("codex", "gpt-6.2-sol", liveCodex).map { it.key })
+        assertEquals(listOf("low", "medium", "high", "xhigh"), ModeOptions.effortLevelsForModel("codex", "gpt-7-nova").map { it.key })
+        assertEquals(listOf("Low", "Medium", "High", "xHigh", "Max"), ModeOptions.effortLevelsForModel("claude", "claude-haiku-5-5", liveCodex).map { it.name })
+    }
+
+    @Test
+    fun aCustomCodexModelStaysListedBesideThePublishedOnes() {
+        val models = ModeOptions.includeConfiguredModel("codex", ModeOptions.modelModes("codex", liveCodex), "my-model")
+        assertEquals(listOf("gpt-7-nova", "gpt-6.3-astra", "gpt-6-luna", "my-model"), models.map { it.key })
+        assertEquals("custom model", models.last().description)
     }
 }

@@ -301,7 +301,8 @@ public struct NewSessionChoices: Equatable, Sendable {
             rig: rigCreation,
             picks: ComposerPicks(permissionMode: draft.permissionMode, modelMode: draft.modelMode, effortLevel: draft.effortLevel),
             overrides: inputs.agentDefaultOverrides,
-            cliVersion: cliVersion
+            cliVersion: cliVersion,
+            codexModels: happyMachine?.metadata?["codexModels"]
         )
         permissionOptions = modes.permissions
         modelOptions = modes.models
@@ -339,12 +340,15 @@ public struct NewSessionChoices: Equatable, Sendable {
     /// The modes a harness offers on this computer, with `picks` read
     /// against them: Happy Agent's from its machine, the others from
     /// Composer's new-session catalogs (`ComposerModes.newSession`).
+    /// `codexModels` is the computer's Happy CLI machine metadata's: Codex's
+    /// own list for its login, when it publishes one.
     static func modes(
         agent: NewSessionDraft.Agent,
         rig: RigSessionCreation?,
         picks: ComposerPicks,
         overrides: [String: JSONValue],
-        cliVersion: String?
+        cliVersion: String?,
+        codexModels: JSONValue? = nil
     ) -> Modes {
         if let rig {
             let models = rig.models.map {
@@ -369,7 +373,8 @@ public struct NewSessionChoices: Equatable, Sendable {
             agentType: agent.rawValue,
             picks: picks,
             agentDefaultOverrides: overrides,
-            cliVersion: cliVersion
+            cliVersion: cliVersion,
+            codexModels: codexModels
         )
         return Modes(
             permissions: modes.availableModes.map(Option.init),
@@ -599,7 +604,14 @@ extension NewSessionLaunch {
         let picks = agentChanged
             ? ComposerPicks()
             : ComposerPicks(permissionMode: draft.permissionMode, modelMode: draft.modelMode, effortLevel: draft.effortLevel)
-        let modes = NewSessionChoices.modes(agent: agent, rig: rig, picks: picks, overrides: agentDefaultOverrides, cliVersion: cliVersion)
+        let modes = NewSessionChoices.modes(
+            agent: agent,
+            rig: rig,
+            picks: picks,
+            overrides: agentDefaultOverrides,
+            cliVersion: cliVersion,
+            codexModels: machine.metadata?["codexModels"]
+        )
         let permission = modes.permission
         let model = modes.model
         let effort = modes.effort

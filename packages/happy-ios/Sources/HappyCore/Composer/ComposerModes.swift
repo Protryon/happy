@@ -62,8 +62,14 @@ public struct ComposerModes: Equatable, Sendable {
     /// the model its messages send). Happy Agent sessions
     /// fall back to their own published selection instead of the defaults.
     /// Nil metadata is a session that doesn't exist yet: every row falls
-    /// back to the defaults.
-    public init(metadata: JSONValue?, picks: ComposerPicks, agentDefaultOverrides: [String: JSONValue]) {
+    /// back to the defaults. `machineCodexModels` is the session's
+    /// computer's `codexModels`, for a Codex session that publishes none.
+    public init(
+        metadata: JSONValue?,
+        picks: ComposerPicks,
+        agentDefaultOverrides: [String: JSONValue],
+        machineCodexModels: JSONValue? = nil
+    ) {
         typealias Options = ModelModeOptions
         let flavor = metadata?["flavor"]?.stringValue
         let cliVersion = metadata?["version"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
@@ -87,7 +93,8 @@ public struct ComposerModes: Equatable, Sendable {
         let availableModels = Options.availableModels(
             flavor: flavor,
             metadata: metadata,
-            selectedKey: sessionModelMode ?? (isRig ? nil : unpickedModelMode)
+            selectedKey: sessionModelMode ?? (isRig ? nil : unpickedModelMode),
+            machineCodexModels: machineCodexModels
         )
         let availableModes = Options.availablePermissionModes(flavor: flavor, metadata: metadata, selectedKey: picks.permissionMode)
 
@@ -108,7 +115,12 @@ public struct ComposerModes: Equatable, Sendable {
         ])
 
         let modelKey = modelMode?.key ?? "default"
-        let availableEffortLevels = Options.effortLevelsForModel(flavor: flavor, modelKey: modelKey, metadata: metadata)
+        let availableEffortLevels = Options.effortLevelsForModel(
+            flavor: flavor,
+            modelKey: modelKey,
+            metadata: metadata,
+            machineCodexModels: machineCodexModels
+        )
         let effortLevel = Options.resolveCurrentOption(availableEffortLevels, preferredKeys: [
             picks.effortLevel,
             isRig ? RigCatalog.reasoningSelection(metadata, modelKey: modelKey) : defaults.effortLevel,
@@ -129,13 +141,16 @@ public struct ComposerModes: Equatable, Sendable {
     /// machine's happy-cli (`cliVersion`), the dock's picks, then the
     /// defaults. Permission falls back to the code default last, so a
     /// saved `auto` filtered out for an old CLI lands there rather than on
-    /// the head of the list. Happy Agent creation (`rigCreation`) is not
-    /// covered.
+    /// the head of the list. Codex lists the machine's own models
+    /// (`codexModels`, its machine metadata's) when it publishes them,
+    /// instead of the hardcoded catalog. Happy Agent creation
+    /// (`rigCreation`) is not covered.
     public static func newSession(
         agentType: String,
         picks: ComposerPicks,
         agentDefaultOverrides: [String: JSONValue],
-        cliVersion: String?
+        cliVersion: String?,
+        codexModels: JSONValue? = nil
     ) -> ComposerModes {
         typealias Options = ModelModeOptions
         let agent = AgentDefaults.Agent(flavor: agentType)
@@ -145,13 +160,16 @@ public struct ComposerModes: Equatable, Sendable {
             Options.hardcodedPermissionModes(flavor: agentType),
             cliVersion: cliVersion
         )
+        let liveModels = agentType == "codex" ? Options.codexModelModes(Options.codexModels(codexModels)) : []
         let modelOptions = Options.includeConfiguredModel(
             flavor: agentType,
-            models: Options.filterModelModesForCli(
-                Options.hardcodedModelModes(flavor: agentType),
-                cliVersion: cliVersion,
-                keeping: defaults.modelMode
-            ),
+            models: liveModels.isEmpty
+                ? Options.filterModelModesForCli(
+                    Options.hardcodedModelModes(flavor: agentType),
+                    cliVersion: cliVersion,
+                    keeping: defaults.modelMode
+                )
+                : liveModels,
             configured: defaults.modelMode
         )
         let permission = Options.resolveCurrentOption(permissionOptions, preferredKeys: [
@@ -163,7 +181,11 @@ public struct ComposerModes: Equatable, Sendable {
             AgentDefaults.retireModelMode(picks.modelMode, flavor: agentType),
             defaults.modelMode,
         ])
-        let effortOptions = Options.effortLevelsForModel(flavor: agentType, modelKey: model?.key ?? "default")
+        let effortOptions = Options.effortLevelsForModel(
+            flavor: agentType,
+            modelKey: model?.key ?? "default",
+            machineCodexModels: agentType == "codex" ? codexModels : nil
+        )
         let effort = Options.resolveCurrentOption(effortOptions, preferredKeys: [picks.effortLevel, defaults.effortLevel])
         return ComposerModes(
             availableModes: permissionOptions,
@@ -184,15 +206,22 @@ public struct ComposerModes: Equatable, Sendable {
 
     /// SessionView.tsx `updateModelMode`: a model that doesn't offer the
     /// session's effort clears it, to the model's own default or none.
+    /// `machineCodexModels` as `init(metadata:…)` takes it.
     public static func patch(
         selectingModel model: ModeOption,
         flavor: String?,
         metadata: JSONValue?,
-        sessionEffortLevel: String?
+        sessionEffortLevel: String?,
+        machineCodexModels: JSONValue? = nil
     ) -> SessionAgentModesPatch {
         var patch = SessionAgentModesPatch(modelMode: .string(model.key))
         if let effort = sessionEffortLevel, !effort.isEmpty {
-            let levels = ModelModeOptions.effortLevelsForModel(flavor: flavor, modelKey: model.key, metadata: metadata)
+            let levels = ModelModeOptions.effortLevelsForModel(
+                flavor: flavor,
+                modelKey: model.key,
+                metadata: metadata,
+                machineCodexModels: machineCodexModels
+            )
             if !levels.contains(where: { $0.key == effort }) {
                 patch.effortLevel = model.defaultThinkingLevel.map(JSONValue.string) ?? .null
             }

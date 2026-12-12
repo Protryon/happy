@@ -535,7 +535,8 @@ final class SessionComposerView: UIView, ChatComposerView, AgentInputCardDelegat
         modes = ComposerModes(
             metadata: state?.session.record?.metadata,
             picks: picks,
-            agentDefaultOverrides: state?.session.settings.agentDefaultOverrides ?? [:]
+            agentDefaultOverrides: state?.session.settings.agentDefaultOverrides ?? [:],
+            machineCodexModels: state?.session.machineCodexModels
         )
     }
 
@@ -566,7 +567,8 @@ final class SessionComposerView: UIView, ChatComposerView, AgentInputCardDelegat
                 selectingModel: model,
                 flavor: record.metadata?["flavor"]?.stringValue,
                 metadata: record.metadata,
-                sessionEffortLevel: picks.effortLevel
+                sessionEffortLevel: picks.effortLevel,
+                machineCodexModels: state?.session.machineCodexModels
             )
         case .effort:
             guard let level = modes.availableEffortLevels.first(where: { $0.key == key }) else { return }

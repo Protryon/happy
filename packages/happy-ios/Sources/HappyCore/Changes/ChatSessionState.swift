@@ -25,6 +25,9 @@ public struct ChatSessionState: Equatable, Sendable {
     /// The logins its computer lists for the session's harness (`happy
     /// account`), the computer's own first; empty unless there are several.
     public var agentAccounts: [NewSessionChoices.Option] = []
+    /// A Codex session's computer's `codexModels` (machine metadata): the
+    /// model picker's list when the session publishes none of its own.
+    public var machineCodexModels: JSONValue?
 
     public init(record: SessionRecord?, settings: AccountSettings, dataReady: Bool = false, machine: MachineRecord? = nil, lastSeen: ComposerStatus.LastSeen? = nil, avatarImage: AvatarImageSource? = nil) {
         self.record = record
@@ -80,6 +83,21 @@ extension ChatSessionState {
             }
         )
         agentAccounts = record.map { Self.agentAccounts($0, machines: snapshot.machines.machines) } ?? []
+        machineCodexModels = record.flatMap { Self.machineCodexModels($0, machines: snapshot.machines.machines) }
+    }
+
+    /// The Codex models a Codex session's computer lists, when the session
+    /// lists none itself (an older Happy CLI started it); nil otherwise, so
+    /// the machine's list changing touches no other session.
+    static func machineCodexModels(_ record: SessionRecord, machines: [MachineRecord]) -> JSONValue? {
+        let metadata = record.metadata
+        guard !RigCatalog.isRig(metadata),
+              metadata?["flavor"]?.stringValue == "codex",
+              ModelModeOptions.codexModels(metadata?["codexModels"]).isEmpty,
+              let machineId = metadata?["machineId"]?.stringValue,
+              let listed = machines.first(where: { $0.id == machineId })?.metadata?["codexModels"],
+              !ModelModeOptions.codexModels(listed).isEmpty else { return nil }
+        return listed
     }
 
     /// The session's computer's logins for its harness; none for Happy Agent.

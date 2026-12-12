@@ -80,6 +80,8 @@ data class MachineMetadata(
      * first. The CLI lists a harness only when it has more than one.
      */
     val agentAccounts: Map<String, List<AgentAccountOption>>? = null,
+    /** Codex's own model list for the computer's own login (the daemon's); absent from older CLIs. */
+    val codexModels: List<CodexModelOption>? = null,
 ) {
     companion object {
         fun parse(json: JsonObject): MachineMetadata? = try {
@@ -183,6 +185,7 @@ data class MachineMetadata(
                     Read.arrayOf(Read.objectOf { o -> AgentAccountOption(o.required("id", Read.string), o.required("label", Read.string)) }),
                 ),
             ),
+            codexModels = f.caught("codexModels", CodexModelOption.readList),
         )
     }
 }

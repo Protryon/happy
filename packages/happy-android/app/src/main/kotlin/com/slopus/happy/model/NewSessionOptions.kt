@@ -335,6 +335,8 @@ fun resolveNewSessionOptions(
     }
     val targets = choices.sortedByDescending { it.online }.map(MachineTarget::of)
     val cliVersion = happyMachine?.metadata?.happyCliVersion
+    // Codex's own model list for the computer's login, where its CLI published one.
+    val codexModels = happyMachine?.metadata?.codexModels?.takeIf { agentType == AgentType.Codex && it.isNotEmpty() }
     val defaults = agentDefaults(agentType, rigCreation, overrides, cliVersion)
     // The CLI daemon on the picked computer parses the mode; older ones drop prompts on modes they don't know.
     val permissions = rigCreation?.permissionModes?.map { PickerOption(it.key, it.name, it.description) }
@@ -344,7 +346,7 @@ fun resolveNewSessionOptions(
             PickerSection(providerId, group.first().providerName, group.map { PickerOption(it.key, it.name) })
         }
     } else {
-        val supported = ModeOptions.filterModelModesForCli(ModeOptions.modelModes(agentType.wire), cliVersion, defaults.modelMode)
+        val supported = ModeOptions.filterModelModesForCli(ModeOptions.modelModes(agentType.wire, codexModels), cliVersion, defaults.modelMode)
         val models = ModeOptions.includeConfiguredModel(agentType.wire, supported, defaults.modelMode)
         listOf(PickerSection("__models__", null, models.map { it.toPicker() }))
     }
@@ -356,7 +358,7 @@ fun resolveNewSessionOptions(
     )
     val model = resolvePickerOption(modelOptions, listOf(AgentDefaults.retireModelMode(agentType.wire, draft.modelMode), defaults.modelMode))
     val efforts = rigCreation?.effortsForModel(model?.key)?.map { PickerOption(it, it) }
-        ?: ModeOptions.effortLevelsForModel(agentType.wire, model?.key ?: "default").map { it.toPicker() }
+        ?: ModeOptions.effortLevelsForModel(agentType.wire, model?.key ?: "default", codexModels).map { it.toPicker() }
     val effortDefault = rigCreation?.defaultEffortForModel(model?.key) ?: defaults.effortLevel
     val effort = resolvePickerOption(efforts, listOf(draft.effortLevel, effortDefault))
     // Only the Happy CLI daemon runs a harness under another login; one login is no choice.

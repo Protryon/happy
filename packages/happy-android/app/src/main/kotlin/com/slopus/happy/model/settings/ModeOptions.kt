@@ -3,6 +3,7 @@ package com.slopus.happy.model.settings
 import androidx.compose.runtime.Immutable
 import com.slopus.happy.R
 import com.slopus.happy.model.CodeOption
+import com.slopus.happy.model.CodexModelOption
 import com.slopus.happy.model.ModelEntry
 import com.slopus.happy.model.SessionMetadata
 import com.slopus.happy.model.isRigV1
@@ -99,7 +100,7 @@ object ModeOptions {
     /** Claude models that left the list but can still be saved. */
     private val unlistedClaudeModelNames = mapOf("claude-sonnet-5" to "Sonnet 5")
 
-    private val codexModelModes = listOf(
+    private val builtInCodexModelModes = listOf(
         ModeOption("gpt-6.3-astra", "GPT-6.3 Astra", "most capable"),
         ModeOption("gpt-6.2-astra", "GPT-6.2 Astra"),
         ModeOption("gpt-6.2-sol", "GPT-6.2 Sol"),
@@ -138,9 +139,29 @@ object ModeOptions {
         ModeOption("GPT-OSS 120B (Medium)", "GPT-OSS 120B (Medium)"),
     )
 
-    /** getHardcodedModelModes: Claude's for an unknown flavor. */
-    fun modelModes(flavor: String?): List<ModeOption> = when (flavor) {
-        "codex" -> codexModelModes
+    /**
+     * Codex's rows: the list its CLI published (`codexModels`) when there is
+     * one, in Codex's order and by Codex's names, else the built-in list.
+     * Codex's own descriptions are sentences; a row keeps the built-in one's
+     * short note when the model is one the app knows, else none.
+     */
+    fun codexModelModes(live: List<CodexModelOption>?): List<ModeOption> {
+        if (live.isNullOrEmpty()) return builtInCodexModelModes
+        return live.distinctBy { it.id }.map { model ->
+            ModeOption(model.id, model.name, builtInCodexModelModes.find { it.key == model.id }?.description)
+        }
+    }
+
+    /**
+     * The Codex list a session's pickers read: its own login's, else its
+     * computer's ([machineCodexModels]), else null for the built-in one.
+     */
+    fun liveCodexModels(metadata: SessionMetadata?, machineCodexModels: List<CodexModelOption>?): List<CodexModelOption>? =
+        metadata?.codexModels?.takeIf { it.isNotEmpty() } ?: machineCodexModels?.takeIf { it.isNotEmpty() }
+
+    /** getHardcodedModelModes: Claude's for an unknown flavor; Codex's [codexModels] when its CLI published them. */
+    fun modelModes(flavor: String?, codexModels: List<CodexModelOption>? = null): List<ModeOption> = when (flavor) {
+        "codex" -> codexModelModes(codexModels)
         "gemini" -> geminiModelModes
         "openclaw" -> openClawModelModes
         "agy" -> agyModelModes
@@ -200,21 +221,37 @@ object ModeOptions {
     // An unknown Codex model gets the set every gpt-5 accepts.
     private val codexEffortsFallback = listOf("low", "medium", "high", "xhigh")
 
-    /** getEffortLevelsForModel without rig metadata: empty when the model has no effort. */
-    fun effortLevelsForModel(flavor: String?, modelKey: String?): List<ModeOption> = when (flavor) {
+    /**
+     * getEffortLevelsForModel without rig metadata: empty when the model has
+     * no effort. A Codex model takes the levels Codex published for it in
+     * [codexModels] (the first entry with its id), else the built-in ones.
+     */
+    fun effortLevelsForModel(flavor: String?, modelKey: String?, codexModels: List<CodexModelOption>? = null): List<ModeOption> = when (flavor) {
         "claude" -> effortLevels(claudeEfforts)
-        "codex" -> effortLevels(codexEffortsByModel[modelKey] ?: codexEffortsFallback)
+        "codex" -> effortLevels(
+            codexModels?.find { it.id == modelKey }?.efforts?.takeIf { it.isNotEmpty() }
+                ?: codexEffortsByModel[modelKey]
+                ?: codexEffortsFallback,
+        )
         "agy" -> effortLevels(agyEffortsByModel[modelKey] ?: emptyList())
         else -> emptyList()
     }
 
     /**
      * getEffortLevelsForModel: a Happy Agent session's levels for the
-     * model (its own, else the session's), otherwise [effortLevelsForModel].
+     * model (its own, else the session's), otherwise [effortLevelsForModel]
+     * with Codex's published levels: the session login's list first, then
+     * its computer's ([machineCodexModels]), whichever has the model.
      */
-    fun effortLevelsForModel(flavor: String?, modelKey: String?, metadata: SessionMetadata?): List<ModeOption> {
+    fun effortLevelsForModel(
+        flavor: String?,
+        modelKey: String?,
+        metadata: SessionMetadata?,
+        machineCodexModels: List<CodexModelOption>? = null,
+    ): List<ModeOption> {
         if (metadata.isRigV1()) return rigReasoningLevels(metadata, modelKey).map { ModeOption(it, effortDisplayName(it)) }
-        return effortLevelsForModel(flavor, modelKey)
+        val codexModels: List<CodexModelOption> = metadata?.codexModels.orEmpty() + machineCodexModels.orEmpty()
+        return effortLevelsForModel(flavor, modelKey, codexModels)
     }
 
     // rig.ts getRigReasoningLevels; Sync's copy is in sync/RigCapabilities.kt.
@@ -316,13 +353,16 @@ object ModeOptions {
      * picked `provider:model` key as disabled rows when the catalog lacks
      * them. Otherwise the session metadata's models (Codex gets a `default`
      * row first), else the hardcoded list less what the session's CLI
-     * predates, with [selectedKey] kept.
+     * predates, with [selectedKey] kept. Codex's hardcoded list is the one
+     * its CLI published, the session login's or else its computer's
+     * ([machineCodexModels]), where there is one.
      */
     fun availableModels(
         flavor: String?,
         metadata: SessionMetadata?,
         translate: (Int) -> String,
         selectedKey: String? = null,
+        machineCodexModels: List<CodexModelOption>? = null,
     ): List<ModeOption> {
         if (metadata.isRigV1()) {
             val models = sortRigModelsForPicker(metadata.rigModels(), { it.id }, { it.providerId }).map { model ->
@@ -368,7 +408,8 @@ object ModeOptions {
             if (flavor == "codex" && published.none { it.key == "default" }) return listOf(ModeOption("default", "default model")) + published
             return published
         }
-        val models = filterModelModesForCli(modelModes(flavor), metadata?.version, AgentDefaults.retireModelMode(flavor, selectedKey))
+        val catalog = modelModes(flavor, liveCodexModels(metadata, machineCodexModels))
+        val models = filterModelModesForCli(catalog, metadata?.version, AgentDefaults.retireModelMode(flavor, selectedKey))
         return includeConfiguredModel(flavor, models, selectedKey)
     }
 

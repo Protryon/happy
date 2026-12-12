@@ -180,6 +180,80 @@ public enum ModelModeOptions {
         }
     }
 
+    // MARK: Codex's live list
+
+    /// One model Codex lists (`codexModels` in session or machine metadata,
+    /// happy-cli's `CodexModelOption`), in Codex's order.
+    public struct CodexModel: Equatable, Sendable {
+        public var id: String
+        public var name: String
+        /// The efforts Codex runs the model at; nil when the entry names
+        /// none, and the built-in levels stand in.
+        public var efforts: [String]?
+        public var defaultEffort: String?
+
+        public init(id: String, name: String, efforts: [String]? = nil, defaultEffort: String? = nil) {
+            self.id = id
+            self.name = name
+            self.efforts = efforts
+            self.defaultEffort = defaultEffort
+        }
+    }
+
+    /// `codexModels` read leniently: an entry without an id or a name is
+    /// skipped, a repeated id keeps its first entry, and an entry with no
+    /// usable efforts has none. Absent (an older Happy CLI) is empty.
+    public static func codexModels(_ value: JSONValue?) -> [CodexModel] {
+        var seen: Set<String> = []
+        return (value?.arrayValue ?? []).compactMap { entry in
+            guard
+                let id = nonEmpty(entry["id"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)),
+                let name = nonEmpty(entry["name"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)),
+                seen.insert(id).inserted
+            else { return nil }
+            let efforts = entry["efforts"]?.arrayValue?.compactMap { nonEmpty($0.stringValue) }
+            return CodexModel(
+                id: id,
+                name: name,
+                efforts: efforts?.isEmpty == false ? efforts : nil,
+                defaultEffort: nonEmpty(entry["defaultEffort"]?.stringValue)
+            )
+        }
+    }
+
+    /// The list a Codex session's picker offers: the session's own (its
+    /// login's), else its computer's (`machineCodexModels`, the machine
+    /// metadata's `codexModels`); empty when neither publishes one.
+    public static func liveCodexModels(metadata: JSONValue?, machineCodexModels: JSONValue? = nil) -> [CodexModel] {
+        let own = codexModels(metadata?["codexModels"])
+        return own.isEmpty ? codexModels(machineCodexModels) : own
+    }
+
+    /// Codex's live models as picker rows: Codex's names, and the built-in
+    /// row's short description for a model the app knows (Codex's own
+    /// descriptions are sentences). Provider as the built-in rows have it.
+    public static func codexModelModes(_ models: [CodexModel]) -> [ModeOption] {
+        let builtIn = AgentDefaults.hardcodedModels(.codex)
+        let openAI = provider(.codex, model: "")
+        return models.map { model in
+            ModeOption(
+                key: model.id,
+                name: model.name,
+                description: builtIn.first { $0.key == model.id }?.description,
+                providerId: openAI?.id,
+                providerName: openAI?.name
+            )
+        }
+    }
+
+    /// The efforts Codex lists for `modelKey`: the session's list first,
+    /// then the computer's. Nil when neither has the model with efforts.
+    static func liveCodexEffortLevels(modelKey: String, metadata: JSONValue?, machineCodexModels: JSONValue?) -> [ModeOption]? {
+        let efforts = codexModels(metadata?["codexModels"]).first { $0.id == modelKey }?.efforts
+            ?? codexModels(machineCodexModels).first { $0.id == modelKey }?.efforts
+        return efforts?.map { ModeOption(key: $0, name: effortDisplayName($0)) }
+    }
+
     /// `includeConfiguredModel`: a saved model the list no longer offers
     /// stays as its own row, so the picker shows it rather than the head of
     /// the list. Claude, Codex and agy only.
@@ -237,8 +311,15 @@ public enum ModelModeOptions {
     /// `getAvailableModels`. Happy Agent sessions list their own catalog
     /// (keys `provider:model`), with the selected model kept, disabled, if
     /// it left. Others prefer metadata models, then the hardcoded list
-    /// gated on the session's CLI (`metadata.version`).
-    public static func availableModels(flavor: String?, metadata: JSONValue?, selectedKey: String? = nil) -> [ModeOption] {
+    /// gated on the session's CLI (`metadata.version`). Codex sessions
+    /// list Codex's own models when the session or its computer
+    /// (`machineCodexModels`) publishes them, before the hardcoded list.
+    public static func availableModels(
+        flavor: String?,
+        metadata: JSONValue?,
+        selectedKey: String? = nil,
+        machineCodexModels: JSONValue? = nil
+    ) -> [ModeOption] {
         if RigCatalog.isRigV1(metadata) {
             var models = RigCatalog.sortedForPicker(RigCatalog.models(metadata)).map { model in
                 ModeOption(
@@ -295,6 +376,12 @@ public enum ModelModeOptions {
                 return [ModeOption(key: "default", name: "default model")] + metadataModels
             }
             return metadataModels
+        }
+        if flavor == "codex" {
+            let live = codexModelModes(liveCodexModels(metadata: metadata, machineCodexModels: machineCodexModels))
+            if !live.isEmpty {
+                return includeConfiguredModel(flavor: flavor, models: live, configured: selectedKey)
+            }
         }
         let models = filterModelModesForCli(
             hardcodedModelModes(flavor: flavor),
@@ -413,8 +500,15 @@ public enum ModelModeOptions {
     }
 
     /// `getEffortLevelsForModel`: Happy Agent's levels for the model, else
-    /// the harness's; empty when the model has no effort.
-    public static func effortLevelsForModel(flavor: String?, modelKey: String, metadata: JSONValue? = nil) -> [ModeOption] {
+    /// the harness's; empty when the model has no effort. A Codex model
+    /// Codex lists (the session's `codexModels`, then the computer's,
+    /// `machineCodexModels`) takes the efforts listed for it.
+    public static func effortLevelsForModel(
+        flavor: String?,
+        modelKey: String,
+        metadata: JSONValue? = nil,
+        machineCodexModels: JSONValue? = nil
+    ) -> [ModeOption] {
         if RigCatalog.isRigV1(metadata) {
             return RigCatalog.reasoningLevels(metadata, modelKey: modelKey).map {
                 ModeOption(key: $0, name: effortDisplayName($0))
@@ -422,7 +516,9 @@ public enum ModelModeOptions {
         }
         switch flavor {
         case "claude": return claudeEffortLevels()
-        case "codex": return codexEffortLevels(model: modelKey)
+        case "codex":
+            return liveCodexEffortLevels(modelKey: modelKey, metadata: metadata, machineCodexModels: machineCodexModels)
+                ?? codexEffortLevels(model: modelKey)
         case "agy": return agyEffortLevels(model: modelKey)
         default: return []
         }

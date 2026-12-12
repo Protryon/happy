@@ -201,8 +201,16 @@ private fun ChatRoute(
     // A chat being started shows the picks it will start with (newSessionLikeSession): its anchor's.
     val modesMetadata = metadata ?: anchor?.metadata
     val modesMirror = if (metadata == null && anchor != null) anchorMirror ?: mirror else mirror
-    val modes = remember(drafting, draftOptions, modesMetadata, modesMirror, settings.agentDefaultOverrides) {
-        if (drafting) composeChatModes(draftOptions) else ComposerModeResolver.resolve(modesMetadata, modesMirror, settings.agentDefaultOverrides, resources::getString)
+    val machineId = metadata?.machineId
+    val machine by rememberMachine(graph, machineId)
+    // Codex's own model list for the computer's login: the session's pickers fall back to it.
+    val machineCodexModels = machine?.metadata?.codexModels
+    val modes = remember(drafting, draftOptions, modesMetadata, modesMirror, settings.agentDefaultOverrides, machineCodexModels) {
+        if (drafting) {
+            composeChatModes(draftOptions)
+        } else {
+            ComposerModeResolver.resolve(modesMetadata, modesMirror, settings.agentDefaultOverrides, resources::getString, machineCodexModels)
+        }
     }
     val latestMirror by rememberUpdatedState(mirror)
     val local by graph.localSettings.values.collectAsStateWithLifecycle()
@@ -217,9 +225,7 @@ private fun ChatRoute(
 
     // SessionView.tsx `shouldShowCliWarning`: an outdated CLI not yet acknowledged on this machine.
     val cliVersion = metadata?.version
-    val machineId = metadata?.machineId
     val showCliWarning = isCliOutdated(cliVersion) && !(machineId != null && local.acknowledgedCliVersions[machineId] == cliVersion)
-    val machine by rememberMachine(graph, machineId)
     // The computer's logins for the session's harness, open between turns.
     val shownModes = if (drafting) modes else modes.withSessionAccounts(metadata, machine?.metadata, state.sessionState)
     var switchingAccount by remember { mutableStateOf(false) }
@@ -373,7 +379,7 @@ private fun ChatRoute(
             },
             onModeChange = onModeChange@{ field, option ->
                 if (compose != null && compose.composing) return@onModeChange compose.selectMode(field, option)
-                val patch = ComposerModeResolver.patch(field, option, latestState.session?.metadata, latestMirror)
+                val patch = ComposerModeResolver.patch(field, option, latestState.session?.metadata, latestMirror, machine?.metadata?.codexModels)
                 scope.launch {
                     try {
                         actions.setModes(sessionId, patch)

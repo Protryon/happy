@@ -1,6 +1,7 @@
 package com.slopus.happy.model
 
 import androidx.compose.runtime.Immutable
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -131,6 +132,49 @@ data class ModelEntry(
                     f.optional("defaultThinkingLevel", Read.string)
                 },
             )
+        }
+    }
+}
+
+/**
+ * One entry of `codexModels` (happy-cli `CodexModelOptionSchema`): Codex's own
+ * model list, as the CLI reads it from its login, in Codex's order. Session
+ * metadata carries the session login's; machine metadata the computer's own.
+ * [efforts] is null when Codex listed none (the app's own levels apply).
+ */
+@Immutable
+data class CodexModelOption(
+    val id: String,
+    val name: String,
+    val description: String? = null,
+    val efforts: List<String>? = null,
+    val defaultEffort: String? = null,
+) {
+    companion object {
+        /** An entry without an id or a name is no model. */
+        val read: FieldReader<CodexModelOption> = Read.objectOf { f ->
+            CodexModelOption(
+                id = f.required("id", Read.string).trim().ifEmpty { Read.fail("non-empty id") },
+                name = f.required("name", Read.string).trim().ifEmpty { Read.fail("non-empty name") },
+                description = f.caught("description", Read.string),
+                efforts = (f.raw["efforts"] as? JsonArray)
+                    ?.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content?.takeIf { e -> e.isNotEmpty() } }
+                    ?.distinct()
+                    ?.takeIf { it.isNotEmpty() },
+                defaultEffort = f.caught("defaultEffort", Read.string),
+            )
+        }
+
+        /** Leniently: entries that don't read are skipped, not the list; the first of a repeated id wins. */
+        val readList: FieldReader<List<CodexModelOption>> = { element ->
+            val array = element as? JsonArray ?: Read.fail("array")
+            array.mapNotNull { item ->
+                try {
+                    read(item)
+                } catch (_: SchemaException) {
+                    null
+                }
+            }.distinctBy { it.id }
         }
     }
 }
@@ -296,6 +340,8 @@ data class SessionMetadata(
     /** The harness login it runs under (`happy account`); null for the computer's own. */
     val agentAccountId: String? = null,
     val agentAccountLabel: String? = null,
+    /** Codex's own model list for this session's login; absent from older CLIs. */
+    val codexModels: List<CodexModelOption>? = null,
     val depth: Long? = null,
     val permissionMode: String? = null,
     val modelMode: String? = null,
@@ -412,6 +458,7 @@ data class SessionMetadata(
             isSideChat = f.optional("isSideChat", Read.boolean),
             agentAccountId = f.caught("agentAccountId", Read.string),
             agentAccountLabel = f.caught("agentAccountLabel", Read.string),
+            codexModels = f.caught("codexModels", CodexModelOption.readList),
             depth = f.caught("depth", Read.nonNegativeInt),
             permissionMode = f.nullish("permissionMode", Read.string),
             modelMode = f.nullish("modelMode", Read.string),

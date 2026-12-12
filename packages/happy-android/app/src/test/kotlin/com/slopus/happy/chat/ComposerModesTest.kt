@@ -289,4 +289,71 @@ class ComposerModesTest {
         assertEquals(ComposerModes(), ComposerModes().withSessionAccounts(plain("codex"), twoLogins, com.slopus.happy.model.SessionState.Waiting))
         assertEquals(ComposerModes(), ComposerModes().withSessionAccounts(plain("claude"), null, com.slopus.happy.model.SessionState.Waiting))
     }
+
+    // Codex's own model list (`codexModels`): the session login's, else its computer's, else the app's.
+
+    private val novaList = Json.parseToJsonElement(
+        """[{"id":"gpt-7-nova","name":"GPT-7 Nova","description":"Our newest model.","efforts":["low","persistent"],"defaultEffort":"low"},
+           {"id":"gpt-6.3-astra","name":"GPT-6.3 Astra","description":"Our most capable and intuitive model.","efforts":["low","medium","high","xhigh","max","ultra","persistent"]},
+           {"name":"no id"},{"id":"no-name"},"junk"]""",
+    )
+
+    private val machineList = listOf(
+        com.slopus.happy.model.CodexModelOption("gpt-8-orbit", "GPT-8 Orbit", null, listOf("medium", "max")),
+    )
+
+    @Test
+    fun aCodexSessionListsTheModelsItsLoginPublished() {
+        val metadata = plain("codex") { put("codexModels", novaList) }
+        assertEquals(listOf("gpt-7-nova", "gpt-6.3-astra"), metadata.codexModels?.map { it.id })
+        val modes = ComposerModeResolver.resolve(metadata, ComposerMirror(modelMode = "gpt-7-nova"), null, translate, machineList)
+        // The session's own list wins over the computer's.
+        assertEquals(listOf("gpt-7-nova", "gpt-6.3-astra"), modes.availableModels.take(2).map { it.key })
+        assertTrue(modes.availableModels.none { it.key == "gpt-8-orbit" })
+        assertEquals(listOf("GPT-7 Nova", "GPT-6.3 Astra"), modes.availableModels.take(2).map { it.name })
+        assertEquals(listOf(null, "most capable"), modes.availableModels.take(2).map { it.description })
+        assertEquals("gpt-7-nova", modes.modelMode?.key)
+        assertEquals(listOf("low", "persistent"), modes.availableEffortLevels.map { it.key })
+        assertEquals(listOf("Low", "Persistent"), modes.availableEffortLevels.map { it.name })
+    }
+
+    @Test
+    fun aCodexSessionWithoutItsOwnListReadsItsComputersThenTheAppsOwn() {
+        val fromMachine = ComposerModeResolver.resolve(plain("codex"), ComposerMirror(modelMode = "gpt-8-orbit"), null, translate, machineList)
+        assertEquals("gpt-8-orbit", fromMachine.availableModels.first().key)
+        assertEquals("gpt-8-orbit", fromMachine.modelMode?.key)
+        assertEquals(listOf("medium", "max"), fromMachine.availableEffortLevels.map { it.key })
+
+        val builtIn = ComposerModeResolver.resolve(plain("codex"), ComposerMirror(modelMode = "gpt-6.3-astra"), null, translate)
+        assertEquals(ModeOptions.modelModes("codex").map { it.key }, builtIn.availableModels.map { it.key })
+        assertEquals(listOf("low", "medium", "high", "xhigh", "max", "ultra", "persistent"), builtIn.availableEffortLevels.map { it.key })
+        // An empty published list is no list.
+        val empty = plain("codex") { put("codexModels", JsonArray(emptyList())) }
+        assertEquals(ModeOptions.modelModes("codex").map { it.key }, ModeOptions.availableModels("codex", empty, translate).map { it.key })
+    }
+
+    @Test
+    fun aPickedCodexModelKeepsTheEffortItsPublishedLevelsHave() {
+        val metadata = plain("codex") { put("codexModels", novaList) }
+        val nova = ModeOption("gpt-7-nova", "GPT-7 Nova")
+        assertEquals(
+            mapOf(AgentModeField.MODEL_MODE to "gpt-7-nova"),
+            ComposerModeResolver.patch(AgentModeField.MODEL_MODE, nova, metadata, ComposerMirror(effortLevel = "persistent")),
+        )
+        assertEquals(
+            mapOf(AgentModeField.MODEL_MODE to "gpt-7-nova", AgentModeField.EFFORT_LEVEL to null),
+            ComposerModeResolver.patch(AgentModeField.MODEL_MODE, nova, metadata, ComposerMirror(effortLevel = "high")),
+        )
+        // The computer's list counts where the session has none.
+        assertEquals(
+            mapOf(AgentModeField.MODEL_MODE to "gpt-8-orbit"),
+            ComposerModeResolver.patch(AgentModeField.MODEL_MODE, ModeOption("gpt-8-orbit", "GPT-8 Orbit"), plain("codex"), ComposerMirror(effortLevel = "max"), machineList),
+        )
+    }
+
+    @Test
+    fun anotherHarnessIgnoresCodexsList() {
+        val metadata = plain("claude") { put("codexModels", novaList) }
+        assertEquals(ModeOptions.availableModels("claude", plain("claude"), translate), ModeOptions.availableModels("claude", metadata, translate, machineCodexModels = machineList))
+    }
 }

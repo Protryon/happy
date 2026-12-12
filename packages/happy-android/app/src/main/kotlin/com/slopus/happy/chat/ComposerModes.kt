@@ -1,6 +1,7 @@
 package com.slopus.happy.chat
 
 import androidx.compose.runtime.Immutable
+import com.slopus.happy.model.CodexModelOption
 import com.slopus.happy.model.MachineMetadata
 import com.slopus.happy.model.SessionMetadata
 import com.slopus.happy.model.SessionState
@@ -87,13 +88,16 @@ object ComposerModeResolver {
      * then what the agent reports, except that Claude's code default comes
      * after what its CLI reports ([AgentDefaults.unpickedClaudeModel], the
      * model its messages send). A pick on a retired Claude row shows the row
-     * that runs the same model.
+     * that runs the same model. A Codex session lists the models its CLI
+     * published, its login's or else its computer's ([machineCodexModels]),
+     * where it published any.
      */
     fun resolve(
         metadata: SessionMetadata?,
         mirror: ComposerMirror,
         overrides: AgentDefaultOverrides?,
         translate: (Int) -> String,
+        machineCodexModels: List<CodexModelOption>? = null,
     ): ComposerModes {
         val flavor = metadata?.flavor
         val rig = metadata.isRig()
@@ -105,7 +109,7 @@ object ComposerModeResolver {
         } else {
             defaults.modelMode
         }
-        val models = ModeOptions.availableModels(flavor, metadata, translate, sessionModel ?: if (rig) null else unpickedModel)
+        val models = ModeOptions.availableModels(flavor, metadata, translate, sessionModel ?: if (rig) null else unpickedModel, machineCodexModels)
         val modes = ModeOptions.availablePermissionModes(flavor, metadata, translate, mirror.permissionMode)
         val permission = ModeOptions.resolveCurrentOption(
             modes,
@@ -121,7 +125,7 @@ object ComposerModeResolver {
             listOf(sessionModel, if (rig) rigModelKey else unpickedModel, if (rig) null else metadata?.currentModelCode),
         )
         val modelKey = model?.key ?: "default"
-        val efforts = ModeOptions.effortLevelsForModel(flavor, modelKey, metadata)
+        val efforts = ModeOptions.effortLevelsForModel(flavor, modelKey, metadata, machineCodexModels)
         val effort = ModeOptions.resolveCurrentOption(
             efforts,
             listOf(mirror.effortLevel, if (rig) rigReasoningSelection(metadata, modelKey, efforts) else defaults.effortLevel),
@@ -155,10 +159,16 @@ object ComposerModeResolver {
      * that a model whose levels lack the session's effort pick also resets
      * effort to the model's default (null clears the pick).
      */
-    fun patch(field: AgentModeField, option: ModeOption, metadata: SessionMetadata?, mirror: ComposerMirror): Map<AgentModeField, String?> {
+    fun patch(
+        field: AgentModeField,
+        option: ModeOption,
+        metadata: SessionMetadata?,
+        mirror: ComposerMirror,
+        machineCodexModels: List<CodexModelOption>? = null,
+    ): Map<AgentModeField, String?> {
         if (field != AgentModeField.MODEL_MODE) return mapOf(field to option.key)
         val effort = mirror.effortLevel ?: return mapOf(field to option.key)
-        val levels = ModeOptions.effortLevelsForModel(metadata?.flavor, option.key, metadata)
+        val levels = ModeOptions.effortLevelsForModel(metadata?.flavor, option.key, metadata, machineCodexModels)
         if (levels.any { it.key == effort }) return mapOf(field to option.key)
         return mapOf(field to option.key, AgentModeField.EFFORT_LEVEL to option.defaultThinkingLevel)
     }
