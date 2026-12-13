@@ -437,6 +437,37 @@ class HappyStore(@Volatile private var helper: SQLiteOpenHelper) {
         )
     }
 
+    /** Whether the session stores a message before [seq]: a chat window that can widen without the network. */
+    fun hasMessagesBefore(sessionId: String, seq: Long): Boolean =
+        query(
+            "SELECT 1 FROM messages WHERE session_id = ? AND seq < ? LIMIT 1",
+            arrayOf(sessionId, seq.toString()),
+        ) { c -> c.moveToFirst() }
+
+    /**
+     * The seq [count] messages back from the newest stored one (before
+     * [beforeSeq] when given), or the oldest there is when fewer are stored:
+     * where a chat window of that many starts. Null when there are none.
+     */
+    fun windowStartSeq(sessionId: String, count: Int, beforeSeq: Long? = null): Long? {
+        val bound = (beforeSeq ?: Long.MAX_VALUE).toString()
+        return query(
+            "SELECT seq FROM messages WHERE session_id = ? AND seq < ? ORDER BY seq DESC LIMIT 1 OFFSET ?",
+            arrayOf(sessionId, bound, (count - 1).coerceAtLeast(0).toString()),
+        ) { c -> if (c.moveToFirst()) c.getLong(0) else null }
+            ?: query(
+                "SELECT MIN(seq) FROM messages WHERE session_id = ? AND seq < ?",
+                arrayOf(sessionId, bound),
+            ) { c -> if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else null }
+    }
+
+    /** A session's messages from [fromSeq] on, oldest first. */
+    fun messagesFrom(sessionId: String, fromSeq: Long): List<MessageRecord> =
+        query(
+            "SELECT $MESSAGE_COLUMNS FROM messages WHERE session_id = ? AND seq >= ? ORDER BY seq ASC",
+            arrayOf(sessionId, fromSeq.toString()),
+        ) { c -> buildList { while (c.moveToNext()) add(c.toMessage()) } }
+
     /** The newest [limit] messages of a session, oldest first. */
     fun messages(sessionId: String, limit: Int = Int.MAX_VALUE): List<MessageRecord> =
         query(

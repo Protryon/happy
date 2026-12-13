@@ -14,6 +14,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.buildJsonObject
@@ -98,11 +99,17 @@ class MessageSyncTest {
         sync.prefetchOlder("s")
         assertEquals(6, messageRequests().size)
 
+        // 103..702 are stored; the chat shows the newest 200 and scrolls back over the rest first.
+        repeat(4) { assertTrue(sync.loadOlder("s")) }
+        assertEquals(6, messageRequests().size)
+        assertEquals(103L, store.messageHistory("s")!!.oldestSeq)
+
         assertTrue(sync.loadOlder("s"))
         assertEquals(3L, store.messageHistory("s")!!.oldestSeq)
         assertTrue(sync.loadOlder("s"))
         assertEquals(1L, store.messageHistory("s")!!.oldestSeq)
         assertFalse(store.messageHistory("s")!!.hasOlder)
+        assertFalse(sync.loadOlder("s"))
     }
 
     /** A relay tool output of megabytes is stored cut to [StoredJson.MAX_BYTES], and the chat reads it. */
@@ -200,14 +207,73 @@ class MessageSyncTest {
     @Test
     fun collectingMessagesOpensTheChatAndFillsInHistory() = runBlocking {
         session(250)
-        val sizes = mutableListOf<Int>()
-        withTimeout(10_000) {
-            sync.messages("s").first { sizes += it.size; it.size == 250 }
-        }
-        // Observers may skip a page that landed while they were busy, never see a partial one.
-        assertTrue("$sizes", sizes.all { it in setOf(0, 100, 200, 250) } && sizes == sizes.sorted())
-        // The last page is stored a moment before its load clears the loading flag: wait for that, not the first value.
+        // The chat stays open throughout, as its screen keeps collecting.
+        val open = scope.launch { sync.messages("s").collect {} }
+        // The chat opens on its newest page; history fills in behind it, stored but not shown.
+        val opened = withTimeout(10_000) { sync.messages("s").first { it.isNotEmpty() } }.map { it.seq }
+        // The newest page, or the newest 200 if an older page landed before the start was fixed.
+        assertTrue("$opened", opened == (151L..250L).toList() || opened == (51L..250L).toList())
+        withTimeout(10_000) { while (store.messageHistory("s")?.hasOlder != false) kotlinx.coroutines.delay(10) }
+        assertEquals(250, seqs().size)
+        assertEquals(opened, sync.messages("s").first().map { it.seq })
+
+        // Scrolling back shows what is stored, without fetching, then reports the start.
+        val paging = MessagePaging(isLoaded = true, hasMoreOlder = true, isLoadingOlder = false)
+        assertEquals(paging, withTimeout(5_000) { sync.paging("s").first { it == paging } })
+        val calls = messageRequests().size
+        while (sync.loadOlder("s")) Unit
+        assertEquals(calls, messageRequests().size)
+        assertEquals((1L..250L).toList(), sync.messages("s").first().map { it.seq })
         val settled = MessagePaging(isLoaded = true, hasMoreOlder = false, isLoadingOlder = false)
         assertEquals(settled, withTimeout(5_000) { sync.paging("s").first { it == settled } })
+        assertFalse(sync.loadOlder("s"))
+        open.cancel()
+    }
+
+    /** A long session reads its newest [MessageSync.WINDOW_SIZE] messages, not its whole history. */
+    @Test
+    fun aLongSessionOpensOnItsNewestWindow() = runBlocking {
+        session(702)
+        sync.catchUp("s")
+        sync.prefetchOlder("s")
+        assertEquals(600, seqs().size)
+        val shown = sync.messages("s").first().map { it.seq }
+        assertEquals((503L..702L).toList(), shown)
+    }
+
+    /** Messages arriving while the reader is scrolled back add to the end; none drop off the start. */
+    @Test
+    fun newMessagesDoNotPushOlderOnesOutOfTheWindow() = runBlocking {
+        session(702)
+        sync.catchUp("s")
+        sync.prefetchOlder("s")
+        val open = scope.launch { sync.messages("s").collect {} }
+        assertTrue(sync.loadOlder("s"))
+        assertEquals(403L, sync.messages("s").first().first().seq)
+
+        repeat(150) { server.appendMessage("s", buildJsonObject { put("n", 703 + it) }) }
+        store.upsertSessions(listOfNotNull(RecordDecoder(server.encryption).session(server.sessions.single())))
+        sync.catchUp("s")
+
+        val shown = sync.messages("s").first().map { it.seq }
+        assertEquals((403L..852L).toList(), shown)
+        open.cancel()
+    }
+
+    /** A chat closed and reopened soon (the app was in the background) keeps how far back it was scrolled. */
+    @Test
+    fun aChatReopenedSoonKeepsItsPlaceAndALaterVisitStartsSmall() = runBlocking {
+        val short = MessageSync(
+            SyncApi(HappyHttp(OkHttpClient(), serverUrl = { server.url }, clientId = "android/test"), server.token),
+            store, RecordDecoder(server.encryption), scope, Dispatchers.IO, prefetchPauseMs = 0, windowKeepMs = 300,
+        )
+        session(702)
+        short.catchUp("s")
+        short.prefetchOlder("s")
+        assertTrue(short.loadOlder("s"))
+        assertEquals(403L, short.messages("s").first().first().seq)
+        assertEquals(403L, short.messages("s").first().first().seq)
+        kotlinx.coroutines.delay(1_000)
+        assertEquals(503L, short.messages("s").first().first().seq)
     }
 }
