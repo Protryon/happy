@@ -91,7 +91,7 @@ class MessageSync(
      * Kept [WINDOW_KEEP_MS] after the last screen on the session closes (the
      * app going to the background stops its collection too, and a reader
      * coming back keeps their place), then dropped, so a later visit starts
-     * from the newest [WINDOW_SIZE] again.
+     * from the newest [WINDOW_SIZE] (at most [WINDOW_BYTES]) again.
      */
     private val windows = ConcurrentHashMap<String, MutableStateFlow<Long?>>()
 
@@ -101,7 +101,7 @@ class MessageSync(
     /** The chat's start, fixed now from the newest [WINDOW_SIZE] when nothing set it yet. */
     private fun windowStart(sessionId: String, window: MutableStateFlow<Long?> = window(sessionId)): Long? {
         window.value?.let { return it }
-        val start = store.windowStartSeq(sessionId, WINDOW_SIZE) ?: return null
+        val start = store.windowStartSeq(sessionId, WINDOW_SIZE, WINDOW_BYTES) ?: return null
         window.compareAndSet(null, start)
         return window.value
     }
@@ -305,7 +305,7 @@ class MessageSync(
     suspend fun loadOlder(sessionId: String): Boolean {
         val window = window(sessionId)
         val earlier = withContext(io) {
-            windowStart(sessionId, window)?.let { start -> store.windowStartSeq(sessionId, PAGE_SIZE, beforeSeq = start) }
+            windowStart(sessionId, window)?.let { start -> store.windowStartSeq(sessionId, PAGE_SIZE, PAGE_BYTES, beforeSeq = start) }
         }
         if (earlier != null) {
             window.value = earlier
@@ -399,6 +399,14 @@ class MessageSync(
         const val MAX_PREFETCH_ATTEMPTS = 5
         /** Newest stored messages an open chat shows before the user scrolls back. */
         const val WINDOW_SIZE = 200
+        /**
+         * The most stored JSON an open chat starts with. A message can be up
+         * to StoredJson.MAX_BYTES, so 200 of them could be 100 MB of text
+         * before it is parsed; a chat of huge tool outputs opens on fewer.
+         */
+        const val WINDOW_BYTES = 4L * 1024 * 1024
+        /** The most stored JSON one scroll back adds to an open chat. */
+        const val PAGE_BYTES = 2L * 1024 * 1024
         /** How long a closed chat keeps how far back it was scrolled. */
         const val WINDOW_KEEP_MS = 5 * 60_000L
     }

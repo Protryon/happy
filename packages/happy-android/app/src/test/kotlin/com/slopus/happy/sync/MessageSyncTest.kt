@@ -241,6 +241,22 @@ class MessageSyncTest {
         assertEquals((503L..702L).toList(), shown)
     }
 
+    /** A chat of huge messages opens on as many as fit the byte budget, and scrolls back by the same. */
+    @Test
+    fun aChatOfHugeMessagesOpensOnFewer() = runBlocking {
+        session(0)
+        // ~300 KB each: 13 fit 4 MB, 6 more fit each 2 MB page.
+        val big = "x".repeat(300 * 1024)
+        repeat(40) { server.appendMessage("s", buildJsonObject { put("n", it + 1); put("text", big) }) }
+        store.upsertSessions(listOfNotNull(RecordDecoder(server.encryption).session(server.sessions.single())))
+        sync.catchUp("s")
+        val open = scope.launch { sync.messages("s").collect {} }
+        assertEquals((28L..40L).toList(), sync.messages("s").first().map { it.seq })
+        assertTrue(sync.loadOlder("s"))
+        assertEquals((22L..40L).toList(), sync.messages("s").first().map { it.seq })
+        open.cancel()
+    }
+
     /** Messages arriving while the reader is scrolled back add to the end; none drop off the start. */
     @Test
     fun newMessagesDoNotPushOlderOnesOutOfTheWindow() = runBlocking {

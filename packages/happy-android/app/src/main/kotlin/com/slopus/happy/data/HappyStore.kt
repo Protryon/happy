@@ -445,20 +445,30 @@ class HappyStore(@Volatile private var helper: SQLiteOpenHelper) {
         ) { c -> c.moveToFirst() }
 
     /**
-     * The seq [count] messages back from the newest stored one (before
-     * [beforeSeq] when given), or the oldest there is when fewer are stored:
-     * where a chat window of that many starts. Null when there are none.
+     * Where a chat window of up to [count] messages and [maxBytes] of stored
+     * JSON starts, counting back from the newest stored message (before
+     * [beforeSeq] when given): the oldest that still fits both, and always at
+     * least the newest one. Null when there are none. Only seqs and lengths
+     * are read, never the messages themselves.
      */
-    fun windowStartSeq(sessionId: String, count: Int, beforeSeq: Long? = null): Long? {
+    fun windowStartSeq(sessionId: String, count: Int, maxBytes: Long, beforeSeq: Long? = null): Long? {
         val bound = (beforeSeq ?: Long.MAX_VALUE).toString()
+        // A row too long to read back (see bounded) is shown as nothing, so it costs nothing.
         return query(
-            "SELECT seq FROM messages WHERE session_id = ? AND seq < ? ORDER BY seq DESC LIMIT 1 OFFSET ?",
-            arrayOf(sessionId, bound, (count - 1).coerceAtLeast(0).toString()),
-        ) { c -> if (c.moveToFirst()) c.getLong(0) else null }
-            ?: query(
-                "SELECT MIN(seq) FROM messages WHERE session_id = ? AND seq < ?",
-                arrayOf(sessionId, bound),
-            ) { c -> if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else null }
+            "SELECT seq, CASE WHEN length(CAST(content AS BLOB)) <= ${StoredJson.MAX_READ_BYTES} " +
+                "THEN length(CAST(content AS BLOB)) ELSE 0 END " +
+                "FROM messages WHERE session_id = ? AND seq < ? ORDER BY seq DESC LIMIT ?",
+            arrayOf(sessionId, bound, count.coerceAtLeast(1).toString()),
+        ) { c ->
+            var start: Long? = null
+            var bytes = 0L
+            while (c.moveToNext()) {
+                bytes += if (c.isNull(1)) 0 else c.getLong(1)
+                if (start != null && bytes > maxBytes) break
+                start = c.getLong(0)
+            }
+            start
+        }
     }
 
     /** A session's messages from [fromSeq] on, oldest first. */
