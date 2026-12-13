@@ -46,7 +46,7 @@ class ComposerPickerLayoutTest {
     private val metadata = requireNotNull(SessionMetadata.parse(SessionComposerTest.RIG_METADATA_FIXTURE))
 
     private fun modes(mirror: ComposerMirror = ComposerMirror(), metadata: SessionMetadata? = this.metadata): ComposerModes =
-        ComposerModeResolver.resolve(metadata, mirror, null) { RuntimeEnvironment.getApplication().getString(it) }
+        ComposerModeResolver.resolve(metadata, mirror, null, translate = { RuntimeEnvironment.getApplication().getString(it) })
 
     private fun showComposer(
         modes: ComposerModes,
