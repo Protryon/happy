@@ -157,6 +157,28 @@ describe('buildResumeLaunch', () => {
             .toEqual(['agy', '--resume', 'a1', '--account', 'work']);
     });
 
+    it('starts an agent with no conversation yet fresh, under the login, when asked', () => {
+        const base = {
+            path: '/tmp/repo',
+            host: 'localhost',
+            homeDir: '/tmp',
+            happyHomeDir: '/tmp/.happy',
+            happyLibDir: '/tmp/happy',
+            happyToolsDir: '/tmp/happy/tools',
+            agentAccountId: 'work',
+        };
+        const fresh = { startedBy: 'daemon' as const, claudeStartingMode: 'remote' as const, startFresh: true };
+        expect(buildResumeLaunch({ id: 's1', active: false, metadata: { ...base, flavor: 'claude' } }, fresh).args)
+            .toEqual(['claude', '--happy-starting-mode', 'remote', '--started-by', 'daemon', '--account', 'work']);
+        expect(buildResumeLaunch({ id: 's2', active: false, metadata: { ...base, flavor: 'codex' } }, fresh).args)
+            .toEqual(['codex', '--account', 'work', '--started-by', 'daemon']);
+        expect(buildResumeLaunch({ id: 's3', active: false, metadata: { ...base, flavor: 'agy' } }, fresh).args)
+            .toEqual(['agy', '--account', 'work', '--started-by', 'daemon']);
+        // Without the flag, a missing id still refuses.
+        expect(() => buildResumeLaunch({ id: 's4', active: false, metadata: { ...base, flavor: 'claude' } }))
+            .toThrow('missing its Claude session ID');
+    });
+
     it('builds an Antigravity (agy) resume command from the ACP session ID', () => {
         const metadata = {
             path: '/tmp/repo',

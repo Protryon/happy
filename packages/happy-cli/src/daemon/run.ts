@@ -26,7 +26,7 @@ import { getTmuxUtilities, isTmuxAvailable, parseTmuxSessionIdentifier, formatTm
 import { expandEnvironmentVariables } from '@/utils/expandEnvVars';
 import { detectCLIAvailability } from '@/utils/detectCLI';
 import { ACCOUNT_AGENTS, DEFAULT_ACCOUNT_ID, agentAccountMetadata, isAccountAgent, isValidAccountId, publishAgentAccounts, readAgentAccounts, resolveAgentAccount } from '@/agentAccounts/agentAccounts';
-import { copyTranscriptBetweenLogins } from '@/agentAccounts/moveTranscript';
+import { agentConversationId, copyTranscriptBetweenLogins } from '@/agentAccounts/moveTranscript';
 import { buildResumeLaunch } from '@/resume/handleResumeCommand';
 import { detectResumeSupport } from '@/resume/localHappyAgentAuth';
 import { encodeBase64, decodeBase64, decrypt } from '@/api/encryption';
@@ -832,6 +832,7 @@ export async function startDaemon(): Promise<void> {
         // A login switch copies the conversation the session is on now, so
         // it reads the server's metadata rather than a snapshot from spawn.
         const switchingAccount = options?.agentAccount !== undefined;
+        let fromServer = false;
         const needsFetch = switchingAccount
           || (!metadata.claudeSessionId && (!metadata.flavor || metadata.flavor === 'claude'))
           || (!metadata.codexThreadId && metadata.flavor === 'codex')
@@ -841,14 +842,19 @@ export async function startDaemon(): Promise<void> {
           const serverMetadata = await fetchServerSessionMetadata(happySessionId, encryption.encryptionKey, encryption.encryptionVariant);
           if (serverMetadata) {
             metadata = serverMetadata;
+            fromServer = true;
             if (tracked) {
               tracked.happySessionMetadataFromLocalWebhook = serverMetadata;
             }
           }
         }
 
+        // A login switch before anything was sent: the server's own metadata
+        // says the agent has no conversation, so there is none to lose.
+        // Without that word (the fetch failed) a missing id still refuses.
+        const startsFresh = switchingAccount && fromServer && !agentConversationId(metadata);
         if (options?.agentAccount !== undefined) {
-          metadata = await moveToAccount(metadata, options.agentAccount);
+          metadata = await moveToAccount(metadata, options.agentAccount, startsFresh);
           if (tracked) {
             tracked.happySessionMetadataFromLocalWebhook = metadata;
           }
@@ -856,7 +862,7 @@ export async function startDaemon(): Promise<void> {
 
         const launch = buildResumeLaunch(
           { id: happySessionId, active: true, metadata },
-          { startedBy: 'daemon', claudeStartingMode: 'remote' },
+          { startedBy: 'daemon', claudeStartingMode: 'remote', startFresh: startsFresh },
         );
 
         if (options?.model) {
@@ -904,7 +910,7 @@ export async function startDaemon(): Promise<void> {
      * `accountId`, and returns its metadata naming that login, which
      * `buildResumeLaunch` turns into `--account`.
      */
-    const moveToAccount = async (metadata: Metadata, accountId: string): Promise<Metadata> => {
+    const moveToAccount = async (metadata: Metadata, accountId: string, startsFresh: boolean): Promise<Metadata> => {
       const agent = metadata.flavor ?? 'claude';
       if (!isAccountAgent(agent)) {
         throw new Error(`${agent} sessions cannot change their login; only ${ACCOUNT_AGENTS.join(', ')} can.`);
@@ -917,6 +923,11 @@ export async function startDaemon(): Promise<void> {
       const to = resolveAgentAccount(agent, accountId, registry, ambientEnvironment);
       if (!metadata.path) {
         throw new Error('This session has no working directory to resume in.');
+      }
+      if (startsFresh) {
+        // Nothing sent yet: no conversation to carry, the agent starts anew under the login.
+        logger.debug(`[DAEMON RUN] ${agent} session has no conversation yet; starting it under login ${accountId}`);
+        return { ...metadata, ...agentAccountMetadata(accountId === DEFAULT_ACCOUNT_ID ? undefined : to) };
       }
       await copyTranscriptBetweenLogins(
         agent,

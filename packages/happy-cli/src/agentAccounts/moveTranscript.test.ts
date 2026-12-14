@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { getProjectPath } from '@/claude/utils/path';
-import { TranscriptMoveError, agyDataDir, copyTranscriptBetweenLogins, findCodexRollouts } from './moveTranscript';
+import { TranscriptMoveError, agentConversationId, agyDataDir, copyTranscriptBetweenLogins, findCodexRollouts } from './moveTranscript';
 
 describe('copyTranscriptBetweenLogins', () => {
     let root: string;
@@ -104,5 +104,14 @@ describe('copyTranscriptBetweenLogins', () => {
         await expect(copyTranscriptBetweenLogins('agy', { directory, acpSessionId: 'ghost' }, from, to)).rejects.toThrow(/not found/);
         expect(existsSync(agyDataDir(to))).toBe(false);
         await expect(copyTranscriptBetweenLogins('agy', { directory, acpSessionId: '../etc' }, from, to)).rejects.toBeInstanceOf(TranscriptMoveError);
+    });
+});
+
+describe('agentConversationId', () => {
+    it("reads the harness's own conversation id, undefined before anything was sent", () => {
+        expect(agentConversationId({ claudeSessionId: 'c1' })).toBe('c1');
+        expect(agentConversationId({ flavor: 'claude' })).toBeUndefined();
+        expect(agentConversationId({ flavor: 'codex', codexThreadId: 't1', claudeSessionId: 'c1' })).toBe('t1');
+        expect(agentConversationId({ flavor: 'agy', acpSessionId: 'a1' })).toBe('a1');
     });
 });

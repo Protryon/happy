@@ -30,6 +30,21 @@ export type TranscriptSource = {
     acpSessionId?: string;
 };
 
+/**
+ * The harness's own id for the session's conversation, or undefined while it
+ * has none (nothing sent yet): what a login switch would copy.
+ */
+export function agentConversationId(metadata: { flavor?: string | null; claudeSessionId?: string; codexThreadId?: string; acpSessionId?: string }): string | undefined {
+    switch (metadata.flavor ?? 'claude') {
+        case 'codex':
+            return metadata.codexThreadId;
+        case 'agy':
+            return metadata.acpSessionId;
+        default:
+            return metadata.claudeSessionId;
+    }
+}
+
 /** The harness can't carry its history between logins (or it is missing). */
 export class TranscriptMoveError extends Error {}
 
