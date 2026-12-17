@@ -40,4 +40,6 @@
         <item quantity="many">%1$d chamadas de ferramentas</item>
         <item quantity="other">%1$d chamadas de ferramentas</item>
     </plurals>
+    <string name="subagents_running_title">Agentes em execução</string>
+    <string name="subagents_untitled">Subagente</string>
 </resources>

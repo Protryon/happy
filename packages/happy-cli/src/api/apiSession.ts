@@ -24,6 +24,7 @@ import {
     type ClaudeSessionProtocolState,
 } from '@/claude/utils/sessionProtocolMapper';
 import { InvalidateSync } from '@/utils/sync';
+import { nextRunningSubagents, type RunningSubagent } from './subagentActivity';
 import axios from 'axios';
 
 /**
@@ -803,6 +804,13 @@ export class ApiSessionClient extends EventEmitter {
     }
 
     private enqueueSessionProtocolEnvelope(envelope: SessionEnvelope, invalidate: boolean = true) {
+        // Kept here, not read back from agentState: that only changes once the
+        // server acks, and two subagents starting together would race it.
+        const subagents = nextRunningSubagents(this.runningSubagents, envelope);
+        if (subagents) {
+            this.runningSubagents = subagents;
+            this.updateAgentState((state) => ({ ...state, subagents }));
+        }
         const content = {
             role: 'session',
             content: envelope,
@@ -813,6 +821,9 @@ export class ApiSessionClient extends EventEmitter {
 
         this.enqueueMessage(content, invalidate);
     }
+
+    /** The subagents running now, published as agentState.subagents. */
+    private runningSubagents: RunningSubagent[] = [];
 
     sendSessionProtocolMessage(envelope: SessionEnvelope) {
         if (envelope.role !== 'user') {

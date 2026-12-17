@@ -38,6 +38,8 @@ import com.slopus.happy.chat.ChatSessionInfo
 import com.slopus.happy.chat.ChatState
 import com.slopus.happy.chat.ComposerModeResolver
 import com.slopus.happy.chat.withSessionAccounts
+import com.slopus.happy.ui.session.SubagentActivityBar
+import com.slopus.happy.ui.session.subagentEntries
 import com.slopus.happy.chat.NoLivePresence
 import com.slopus.happy.chat.PendingAgentCommunication
 import com.slopus.happy.chat.StoreChatMessagesSource
@@ -290,6 +292,15 @@ private fun ChatRoute(
         return resumed.sessionId
     }
 
+    // The CLI's running subagents, only while the agent is at work: a process that died mid-turn can leave its list behind.
+    val busy = state.sessionState != SessionState.Waiting && state.sessionState != SessionState.Disconnected
+    val subagents = state.session?.agentState?.subagents.orEmpty().takeIf { busy }.orEmpty()
+    val subagentRows = state.snapshot.rows
+    val subagentEntries = remember(subagents, subagentRows) { subagentEntries(subagents, subagentRows) }
+    val latestToolPress by rememberUpdatedState(onToolPress)
+    val subagentBar: (@Composable () -> Unit)? = if (subagentEntries.isEmpty()) null else ({
+        SubagentActivityBar(subagentEntries) { call -> latestToolPress(sessionId, call) }
+    })
     val latestCompose by rememberUpdatedState(onCompose)
     val screenActions = remember(sessionId, actions, feed, draft, resources, route, compose) {
         ChatScreenActions(
@@ -436,7 +447,7 @@ private fun ChatRoute(
             showCliWarning = showCliWarning,
             slots = chatSlots,
             goalBar = slots.goalBar,
-            activityBar = slots.activityBar,
+            activityBar = slots.activityBar ?: subagentBar,
             inactiveHint = state.session?.let { session ->
                 // happy-app: a disconnected Happy CLI session; a Happy Agent session has its own lifecycle.
                 if (state.sessionState != SessionState.Disconnected || session.isRig) return@let null

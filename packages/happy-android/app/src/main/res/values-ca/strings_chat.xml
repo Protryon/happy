@@ -40,4 +40,6 @@
         <item quantity="many">%1$d crides d\'eines</item>
         <item quantity="other">%1$d crides d\'eines</item>
     </plurals>
+    <string name="subagents_running_title">Agents en execució</string>
+    <string name="subagents_untitled">Subagent</string>
 </resources>

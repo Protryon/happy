@@ -44,4 +44,7 @@
         <item quantity="one">%1$d tool call</item>
         <item quantity="other">%1$d tool calls</item>
     </plurals>
+    <!-- The sheet the chat's "N agents" bar opens: the subagents running now. -->
+    <string name="subagents_running_title">Running agents</string>
+    <string name="subagents_untitled">Subagent</string>
 </resources>

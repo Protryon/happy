@@ -38,4 +38,6 @@
     <plurals name="chat_tool_run_count">
         <item quantity="other">%1$d 次工具呼叫</item>
     </plurals>
+    <string name="subagents_running_title">執行中的代理</string>
+    <string name="subagents_untitled">子代理</string>
 </resources>

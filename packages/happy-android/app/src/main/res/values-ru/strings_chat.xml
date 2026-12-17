@@ -41,4 +41,6 @@
         <item quantity="many">%1$d вызовов инструментов</item>
         <item quantity="other">%1$d вызова инструментов</item>
     </plurals>
+    <string name="subagents_running_title">Работающие агенты</string>
+    <string name="subagents_untitled">Субагент</string>
 </resources>

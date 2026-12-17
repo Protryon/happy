@@ -441,6 +441,8 @@ export type AgentGoalStatus = {
     }
 );
 
+import type { RunningSubagent } from './subagentActivity'
+
 export type AgentState = {
   controlledByUser?: boolean | null | undefined
   /**
@@ -478,4 +480,11 @@ export type AgentState = {
     }
   }
   agentGoalStatus?: AgentGoalStatus
+  /**
+   * The subagents running now (Claude Task/Agent calls, Codex collab
+   * agents), oldest first; empty or absent when none. Live only while the
+   * session is: a process that died mid-turn can leave a stale list, so apps
+   * show it only while the session is thinking.
+   */
+  subagents?: RunningSubagent[]
 }

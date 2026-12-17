@@ -3,6 +3,7 @@ package com.slopus.happy.chat
 import androidx.compose.runtime.Immutable
 import com.slopus.happy.model.AgentGoal
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 
@@ -26,7 +27,17 @@ data class AgentState(
     val usageLimits: UsageLimits? = null,
     /** `agentGoalStatus` while active; null when absent, inactive or malformed, without touching the rest. */
     val agentGoal: AgentGoal? = null,
+    /** The subagents the CLI reports running, oldest first (`subagents`); a malformed entry is skipped. */
+    val subagents: List<RunningSubagent> = emptyList(),
 ) {
+    /**
+     * One running subagent (subagentActivity.ts `RunningSubagent`): [id] is
+     * the envelope's subagent id, which its Task/Agent call carries as its
+     * call id or `input.sessionSubagent`.
+     */
+    @Immutable
+    data class RunningSubagent(val id: String, val title: String?, val startedAt: Long)
+
     @Immutable
     data class PermissionRequest(
         val tool: String,
@@ -91,6 +102,14 @@ data class AgentState(
                 completedCommunications = entries(o["completedCommunications"], CompletedAgentCommunication::parse),
                 usageLimits = UsageLimits.parse(o["usageLimits"]),
                 agentGoal = AgentGoal.parse(o),
+                subagents = (o["subagents"] as? JsonArray).orEmpty().mapNotNull { entry ->
+                    val r = entry.obj ?: return@mapNotNull null
+                    RunningSubagent(
+                        id = r["id"].str ?: return@mapNotNull null,
+                        title = r["title"].str?.takeIf { it.isNotBlank() },
+                        startedAt = r["startedAt"].long ?: return@mapNotNull null,
+                    )
+                },
             )
         }
 
