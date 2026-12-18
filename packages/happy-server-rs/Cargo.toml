@@ -3,7 +3,7 @@ name = "happy-server-rs"
 version = "0.1.0"
 edition = "2021"
 publish = false
-description = "Wire-compatible Rust port of packages/happy-server"
+description = "Happy sync server (wire-compatible Rust port of the former TypeScript server)"
 
 [[bin]]
 name = "happy-server-rs"

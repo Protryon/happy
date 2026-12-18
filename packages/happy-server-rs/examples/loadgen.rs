@@ -1,4 +1,4 @@
-//! Load generator for the TS and Rust servers alike (Phase 4 numbers).
+//! Load generator for the server (run by bench/load.sh).
 //!
 //!   cargo run --release --example loadgen -- <host:port> <scenario>
 //!

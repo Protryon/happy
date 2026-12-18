@@ -169,10 +169,6 @@ symbol. `workspace:*` publishes the local version NUMBER, never the local CODE.
 all 792 unit tests — always sees the correct code. It only fails against the
 registry. The isolated install smoke check is what catches that class of bug.
 
-**Still exposed — `happy-server-self-host`** keeps happy-wire in `dependencies`,
-so it carries the original trap. Before publishing it, bundle happy-wire the
-same way or get happy-wire republished first.
-
 **Publish rights:** `@slopus/happy-wire` is owned solely by `steve.kite
 <steve@korshakov.com>`. `bra1ndump` is an owner of `happy` but NOT of the
 `@slopus` scope, so publishing happy-wire 404s for them. Bundling exists partly
@@ -199,27 +195,11 @@ pnpm --filter happy run build
 
 Report success/failure. Stop on failure.
 
-### Step 5b: Self-host server split
+### Step 5b: No server in the CLI
 
-The `happy` npm package no longer bundles the self-host server binary or webapp.
-Packaged installs resolve those from the separately installed
-`happy-server-self-host` package. Do not rebuild or ship `tools/server` or
-`tools/webapp` as part of a CLI release.
-
-If the CLI release depends on self-host server changes, release
-`happy-server-self-host` separately. It lives in `packages/happy-server-self-host`
-and is the publishing shell around the private `packages/happy-server`:
-`pnpm --filter happy-server-self-host build` bundles its standalone
-entrypoint into `dist/` and copies `prisma/` in (this needs bun).
-Publish from `packages/happy-server-self-host`; it no longer bundles a web app.
-Pre-run its full `prepublishOnly` chain before handing a publish to the user.
-
-There is no server CI: run the server typecheck and unit suite locally before
-publishing.
-
-(Observed: `1332` merged a `standalone.spec.ts` test that only passes on Windows
-because the impl used POSIX `path.basename`; it was red on `main` and would have
-aborted the publish at the `prepublishOnly` test step.)
+The `happy` npm package ships no server. The `happy server` command and the
+TypeScript self-host server (`happy-server-self-host`) were removed; the only
+server is the Rust one in `packages/happy-server-rs` (see Server Release).
 
 ### Step 6: Test (unit only)
 
@@ -385,14 +365,14 @@ reuse an existing tag.
 
 ## Server Release
 
-    Package:     packages/happy-server
-    Dockerfile:  Dockerfile.server (production, Rust: packages/happy-server-rs), Dockerfile (standalone w/ PGlite, TS)
+    Package:     packages/happy-server-rs
+    Dockerfile:  Dockerfile.server
     Image:       docker.korshakov.com/handy-server:{version}
-    K8s:         packages/happy-server/deploy/handy.yaml (1 replica, port 3005)
+    K8s:         1 replica, port 3005 (the manifests left with the deleted TS server package)
 
 Server releases go through TeamCity (`Lab_HappyServer`). The config is in the TeamCity UI, not in the repo.
 
-Build: compiles packages/happy-server-rs (rust:1.99) and keeps the Prisma CLI from packages/happy-server for migrations.
+Build: compiles packages/happy-server-rs (rust:1.99). Migrations run with `happy-server-rs migrate` (embedded from packages/happy-server-rs/migrations).
 Secrets from Vault: handy-db, handy-master, handy-github, handy-files, handy-e2b, handy-revenuecat, handy-elevenlabs.
 Redis: happy-redis StatefulSet (redis:7-alpine, 1Gi persistent volume).
 
@@ -427,7 +407,6 @@ Write for the users of the component being released. Native changelogs are owned
 - **Always present options** — never assume which component, channel, or version.
 - **Always verify before publishing** — show the user what will be published and get confirmation.
 - **CLI releases use the approved GitHub workflow** — dispatch from main with the confirmed version and notes; never publish from local credentials or handle npm credentials/OTP.
-- **Do not bundle self-host server/webapp into `happy`** — self-host runtime ships through `happy-server-self-host`, not the main CLI package.
 - **Unit tests are the gate, not integration tests** — integration tests are slow and have flaky abort/interrupt tests.
 - **Use pnpm to pack the workspace** — CI uploads that exact tested tarball with its pinned npm CLI; never use raw npm publishing on the source workspace.
 - **Run prepublishOnly after stamping and before packing** — tarball upload does not run the workspace's lifecycle scripts. Never skip this gate.

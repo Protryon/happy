@@ -1,10 +1,12 @@
-// Embeds the TS server's Prisma migrations so `happy-server-rs migrate` can set up a
-// fresh database exactly like `prisma migrate deploy` (same checksums).
+// Embeds migrations/*/migration.sql so `happy-server-rs migrate` can set up a fresh
+// database exactly like `prisma migrate deploy` did (same names and checksums in
+// _prisma_migrations). The files came from the deleted TypeScript server and must stay
+// byte-identical: an edited migration would no longer match a deployed database.
 use std::fs;
 use std::path::Path;
 
 fn main() {
-    let dir = Path::new("../happy-server/prisma/migrations");
+    let dir = Path::new("migrations");
     println!("cargo:rerun-if-changed={}", dir.display());
     let mut names: Vec<String> = fs::read_dir(dir)
         .unwrap()

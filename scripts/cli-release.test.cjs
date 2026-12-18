@@ -94,9 +94,3 @@ test('packaging gate requires CLI entrypoints and every platform tool archive', 
   fs.unlinkSync(path.join(root, 'tools/archives/ripgrep-x64-win32.tar.gz'));
   assert.throws(() => checkPackage(root, '1.2.4-beta.0'), /Missing ripgrep archive for x64-win32/);
 });
-
-test('packaging gate refuses to include the separately released server runtime', t => {
-  const root = packageFixture(t);
-  fs.mkdirSync(path.join(root, 'tools/server'));
-  assert.throws(() => checkPackage(root, '1.2.4-beta.0'), /happy-server-self-host/);
-});

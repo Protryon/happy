@@ -1,6 +1,6 @@
 # Backend Architecture
 
-This document describes the Happy backend structure as implemented in `packages/happy-server`. It focuses on how the server is wired, how data flows through the system, and which subsystems handle which responsibilities.
+This document describes the Happy backend structure as implemented in `packages/happy-server`, the TypeScript server, which has since been deleted; the running server is the wire-compatible Rust port in `packages/happy-server-rs` (single process, no Redis), and `sources/...` paths below refer to git history. It focuses on how the server is wired, how data flows through the system, and which subsystems handle which responsibilities.
 
 ## System overview
 

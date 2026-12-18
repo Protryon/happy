@@ -1,7 +1,8 @@
-//! happy-server-rs: wire-compatible Rust port of packages/happy-server.
+//! happy-server-rs: the Happy sync server (a wire-compatible Rust port of the former
+//! TypeScript server, now deleted).
 //!
 //! `happy-server-rs [serve]` runs the server; `happy-server-rs migrate` applies the
-//! TS server's Prisma migrations to an empty database.
+//! Prisma-format migrations in `migrations/` to the database.
 
 // Builders and helpers for the socket and Phase 3 routes are not all wired yet.
 #![allow(dead_code)]

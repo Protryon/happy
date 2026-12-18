@@ -55,9 +55,6 @@ function checkPackage(root, version) {
         `Missing ${tool} archive for ${platform}`);
     }
   }
-  for (const directory of ['tools/server', 'tools/webapp']) {
-    assert(!fs.existsSync(path.join(root, directory)), `${directory} belongs in happy-server-self-host`);
-  }
 }
 
 function smoke(prefix, version) {

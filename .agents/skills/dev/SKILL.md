@@ -25,7 +25,7 @@ To undo: `npm unlink -g happy && npm i -g happy@latest`.
 ## Packages
 
     packages/happy-cli     # the `happy` CLI and daemon, published to npm
-    packages/happy-server  # Node + Prisma server, deployed via TeamCity
+    packages/happy-server-rs # Rust sync server (Dockerfile.server), deployed via TeamCity
     packages/happy-ios     # native Swift/UIKit client
     packages/happy-android # native Kotlin/Compose client
     packages/happy-wire    # shared Zod schemas + wire types
@@ -79,10 +79,15 @@ Point at a local server the same way:
 HAPPY_SERVER_URL=http://localhost:3005 happy daemon start
 ```
 
-## happy-server
+## happy-server-rs
+
+Needs a Postgres. With one at `$DATABASE_URL`:
 
 ```bash
-pnpm --filter happy-server standalone:dev   # localhost:3005, embedded PGlite, no Docker
+cd packages/happy-server-rs
+export DATABASE_URL=postgresql://postgres@127.0.0.1:5432/happy HANDY_MASTER_SECRET=dev-secret
+cargo run -- migrate   # applies migrations/ (Prisma format, recorded in _prisma_migrations)
+cargo run -- serve     # localhost:3005
 ```
 
 Point the CLI at it with `HAPPY_SERVER_URL=http://localhost:3005`, or set the server URL in the native app.

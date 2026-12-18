@@ -12,10 +12,7 @@ on:
     paths:
       - Dockerfile.server
       - .dockerignore
-      - packages/happy-server/**
       - packages/happy-server-rs/**
-      - packages/happy-wire/**
-      - pnpm-lock.yaml
       - .github/workflows/server-image.yml
   workflow_dispatch:
 

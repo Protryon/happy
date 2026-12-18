@@ -4,6 +4,10 @@ How handy-server runs across multiple Kubernetes replicas: socket distribution,
 room-based RPC routing, broadcast fan-out, daemon lifecycle, and what happens
 during the messy cases (pod kill, brief reconnect, network partition).
 
+This describes the deleted TypeScript server (`packages/happy-server`). The Rust
+server that replaced it (`packages/happy-server-rs`) runs as a single process per
+database; see its `COMPAT.md`.
+
 For the shorter high-level control-flow doc, see `realtime-sync-and-rpc.md`.
 
 > **Status:** the code in this doc is on `main` but `handy.yaml` ships

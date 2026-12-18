@@ -1,17 +1,19 @@
 # happy-server-rs compatibility checklist
 
-The surface of `packages/happy-server` (TypeScript) that the Rust server
-reproduces. A box is ticked when the Rust implementation exists **and** the
-differential harness (`compat/`) compares it against the TS server. Routes and
-events that neither the Android app (`packages/happy-android`) nor the CLI
-(`packages/happy-cli`) calls are not served (see "Removed" below); the TS server
-still has them.
+The surface of the former TypeScript server (`packages/happy-server`, since
+deleted) that the Rust server reproduces. A box was ticked when the Rust
+implementation existed **and** the differential harness (`compat/`) compared it
+against the TS server. That harness was deleted with the TS server; the
+`compat/...` scenario names below are a record of what was checked, not scripts
+to run. Routes and events that neither the Android app (`packages/happy-android`)
+nor the CLI (`packages/happy-cli`) calls are not served (see "Removed" below).
 
-Persistence is unchanged: the Rust server reads and writes the TS server's Prisma
-schema as is (no extra tables, no migrations of its own), so both servers can be
-swapped on the same database at any time. It is a single process (no Redis) that
-uses every allocated core; a Postgres advisory lock stops a second instance from
-starting against the same database.
+Persistence is the TS server's: the Rust server reads and writes its Prisma schema
+as is (`migrations/schema.prisma`, kept as documentation; no Prisma tooling uses it)
+and `happy-server-rs migrate` applies its migrations (`migrations/`, byte-identical,
+so `_prisma_migrations` checksums match databases set up by `prisma migrate deploy`).
+It is a single process (no Redis) that uses every allocated core; a Postgres
+advisory lock stops a second instance from starting against the same database.
 
 Legend: `A` = requires `Authorization: Bearer <token>`, `S` = zod schema
 validation (params → body → querystring, before auth), `R` = zod response schema
@@ -220,7 +222,7 @@ Served by the TS server, not by the Rust server: a request answers the generic 4
 - Socket events: `session-subscribe`, `session-unsubscribe`, `artifact-read`,
   `artifact-update`, `artifact-create`, `artifact-delete`, `access-key-get`
 
-The tables behind them stay (the schema is the TS server's).
+The tables behind them stay (the schema is the TS server's, see `migrations/`).
 
 ## Dead code in the TS server (not ported)
 `buildRelationshipUpdatedEvent`, `buildMachineStatusEphemeral`, `usernameUpdate`,

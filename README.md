@@ -68,7 +68,7 @@ happy codex
 - [happy-android](packages/happy-android): native Kotlin/Jetpack Compose Android app
 - [happy-i18n](packages/happy-i18n): shared JSON translations
 - [happy-cli](packages/happy-cli): the original Happy CLI (`happy` on npm)
-- [happy-server](packages/happy-server): the relay server for encrypted sync
+- [happy-server-rs](packages/happy-server-rs): the relay server for encrypted sync (Rust; production image: `Dockerfile.server`)
 - [happy-push-server](packages/happy-push-server): Cloudflare Worker that delivers push notifications via APNs/FCM (replaces the Expo push service)
 
 Migrated from the `happy-coder` package. Thanks to [@franciscop](https://github.com/franciscop) for donating the `happy` package name!

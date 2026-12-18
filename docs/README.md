@@ -29,5 +29,5 @@ mention their paths describe historical implementations available in Git.
 - competition/AGENTS.md: structure and rules for storing competitor research results without committing raw checkouts.
 
 ## Conventions
-- Paths and field names reflect the current implementation in `packages/happy-server`.
+- Paths and field names reflect the implementation in `packages/happy-server`, the TypeScript server, which has since been deleted (see git history). The server is now `packages/happy-server-rs`, a wire-compatible port; its `COMPAT.md` and `QUIRKS.md` map the surface.
 - Examples are illustrative; the canonical source is the code.

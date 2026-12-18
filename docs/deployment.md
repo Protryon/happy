@@ -1,11 +1,10 @@
 # Deployment
 
-This document describes how to deploy the Happy backend (`packages/happy-server`) and the infrastructure it expects.
+This document describes how to deploy the Happy backend (`packages/happy-server-rs`, the Rust server; the TypeScript `packages/happy-server` it replaced has been deleted) and the infrastructure it expects.
 
 ## Runtime overview
-- **App server:** Node.js running `tsx ./sources/main.ts` (Fastify + Socket.IO).
-- **Database:** Postgres via Prisma.
-- **Cache:** Redis (currently used for connectivity and future expansion).
+- **App server:** `happy-server-rs serve` (HTTP + Socket.IO, one process per database).
+- **Database:** Postgres (Prisma-format schema and migrations in `packages/happy-server-rs/migrations`).
 - **Object storage:** S3-compatible storage for user-uploaded assets (MinIO works).
 - **Metrics:** Optional Prometheus `/metrics` server on a separate port.
 
@@ -15,22 +14,19 @@ This document describes how to deploy the Happy backend (`packages/happy-server`
    - Configure via `DATABASE_URL`.
 
 2. **Redis**
-   - Required by startup (`redis.ping()` is called).
-   - Configure via `REDIS_URL`.
-   - Managed by this repo: `packages/happy-server/deploy/happy-redis.yaml` (StatefulSet + redis-exporter sidecar).
+   - Not used by the Rust server. Only the deleted TS server needed it (`REDIS_URL`); see
+     "Rolling back to the TS server".
 
 3. **S3-compatible storage**
    - Used for avatars and other uploaded assets.
    - Configure via `S3_HOST`, `S3_PORT`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_BUCKET`, `S3_PUBLIC_URL`, `S3_USE_SSL`.
    - **Deployed separately** — not managed by this repo's Kubernetes manifests. In prod, the S3-compatible service (MinIO or similar) behind `S3_PUBLIC_URL` is provisioned and managed by external infrastructure. The app only consumes it via env vars: `S3_PUBLIC_URL` is set in the Deployment, and credentials come from Vault via ExternalSecret (`/handy-files`).
    - If `S3_HOST` is unset, the server falls back to local filesystem storage (`./data/files/`).
-   - For local k8s dev, a MinIO pod is deployed via `deploy/overlays/local/minio.yaml`.
 
 ## Environment variables
 **Required**
 - `DATABASE_URL`: Postgres connection string.
 - `HANDY_MASTER_SECRET`: master key for auth tokens and server-side encryption.
-- `REDIS_URL`: Redis connection string.
 - `S3_HOST`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_BUCKET`, `S3_PUBLIC_URL`: object storage config.
 
 **Common**
@@ -49,23 +45,24 @@ This document describes how to deploy the Happy backend (`packages/happy-server`
 - Debug logging: `DANGEROUSLY_LOG_TO_SERVER_FOR_AI_AUTO_DEBUGGING` (enables file logging + dev log endpoint).
 
 ## Docker image
-A production Dockerfile is provided at `Dockerfile.server`. It runs the Rust port
-of the server (`packages/happy-server-rs`), which is wire-compatible with
-`packages/happy-server` and uses the same Prisma schema.
+A production Dockerfile is provided at `Dockerfile.server`. It runs the Rust
+server (`packages/happy-server-rs`), which is wire-compatible with the former
+TS server and uses the same schema.
 
 Key notes:
 - The server defaults to port `3005` (set `PORT` explicitly in container environments).
-- The image keeps the Prisma CLI, so migrations still run with `prisma migrate deploy`
-  from `/repo/packages/happy-server`.
+- Migrations run with `happy-server-rs migrate` (the image has no Node or Prisma
+  CLI). It applies the embedded `migrations/*/migration.sql` and records them in
+  `_prisma_migrations` with the same names and checksums `prisma migrate deploy` used.
 - The Rust server is one process per database: no Redis adapter, and a Postgres
   advisory lock keeps a second instance from starting. Run one replica, and deploy
   by stopping the old pod before starting the new one (`strategy: Recreate`).
 - `HAPPY_WORKERS` sets the worker threads (default: the CPUs the container may use).
 
 ## Kubernetes manifests
-Example manifests live in `packages/happy-server/deploy`:
-- `handy.yaml`: Deployment + Service + ExternalSecrets for the server.
-- `happy-redis.yaml`: Redis StatefulSet + Service + ConfigMap.
+The example manifests (`handy.yaml`: Deployment + Service + ExternalSecrets;
+`happy-redis.yaml`) lived in `packages/happy-server/deploy` and were deleted with
+the TS server; see git history.
 
 The deployment config expects:
 - Prometheus scraping annotations on port `9090`.
@@ -75,11 +72,10 @@ The deployment config expects:
 ## Production deployment order
 
 The `Lab_HappyServer` TeamCity build runs Build, Push, and its private Deploy
-recipe in order. The recipe runs `prisma migrate deploy` in a one-off
+recipe in order. The recipe runs the migrations (now `happy-server-rs migrate`) in a one-off
 Kubernetes Job using the new image and `handy-secrets`, then applies
 `handy.yaml` and waits for the rollout. A failed migration exits before apply.
 
-GitHub CI continues to apply migrations to its disposable Postgres database.
 Production migrations run before the rolling update, so they must remain
 compatible with the currently running release; destructive changes require an
 expand/contract deployment.
@@ -111,8 +107,8 @@ from `Dockerfile.server`.
    `kubectl scale deployment/handy-server --replicas=0`, then apply the TS
    manifest. The Rust server's advisory lock is per session, so it is released
    when the pod exits; the TS server never takes it.
-4. **Migrations.** Nothing to undo. The Rust server never runs migrations in
-   production (`prisma migrate deploy` stays with the TS tooling). Its only
+4. **Migrations.** Nothing to undo. `happy-server-rs migrate` applies the same
+   Prisma migrations with the same checksums the TS tooling used. Its only
    schema, the history offload tables below, is additive and the TS server
    ignores it. Sessions the TS server deletes leave their pages behind (see
    "History offload").
@@ -287,16 +283,13 @@ prefix of the bucket, then `TRUNCATE "SessionMessagePage",
 "SessionMessageLocalId"`. Never do this after `retain` without running
 `rehydrate` first.
 
-## Local dev helpers
-The server package includes scripts for local infrastructure:
-- `pnpm --filter happy-server db` (Postgres in Docker)
-- `pnpm --filter happy-server redis`
-- `pnpm --filter happy-server s3` + `s3:init`
-
-Use `.env`/`.env.dev` to load local settings when running `pnpm --filter happy-server dev`.
+## Local dev
+With a Postgres at `DATABASE_URL` and `HANDY_MASTER_SECRET` set, from
+`packages/happy-server-rs`: `cargo run -- migrate`, then `cargo run -- serve`.
+`bench/load.sh` (with `bench/withpg.sh`) runs the load generator against a
+throwaway Postgres.
 
 ## Implementation references
-- Entrypoint: `packages/happy-server/sources/main.ts`
+- Entrypoint: `packages/happy-server-rs/src/main.rs`
 - Dockerfile: `Dockerfile.server`
-- Kubernetes manifests: `packages/happy-server/deploy`
-- Env usage: `packages/happy-server/sources` (`rg -n "process.env"`)
+- Env usage: `packages/happy-server-rs/src/config.rs`, `packages/happy-server-rs/COMPAT.md` ("Environment variables")

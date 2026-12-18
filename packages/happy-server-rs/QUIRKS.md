@@ -1,7 +1,9 @@
 # Quirks of the TS server, reproduced on purpose
 
-Every item here is odd behavior of `packages/happy-server` that the Rust server
-reproduces. Do not fix them without changing both servers.
+Every item here is odd behavior of the former TypeScript server
+(`packages/happy-server`, since deleted) that the Rust server reproduces, because
+clients were built against it. Do not fix one without checking the Android app and
+the CLI. `compat/...` names refer to the deleted differential harness.
 
 Items whose routes were removed from the Rust server (no caller left in the Android
 app or the CLI, see COMPAT.md "Removed") keep their numbers as one-line stubs.

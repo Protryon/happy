@@ -74,10 +74,10 @@ pub async fn acquire_instance_lock(url: &str) -> anyhow::Result<PgConnection> {
     Ok(conn)
 }
 
-/// `happy-server-rs migrate`: applies the TS server's own Prisma migrations (fresh
-/// DBs/self-host) and records them in `_prisma_migrations` with Prisma's checksums,
-/// exactly as `prisma migrate deploy` would. Never run implicitly; the Rust server
-/// adds no schema of its own.
+/// `happy-server-rs migrate`: applies the Prisma-format migrations in `migrations/`
+/// (inherited byte-for-byte from the deleted TS server) and records them in
+/// `_prisma_migrations` with Prisma's checksums, exactly as `prisma migrate deploy`
+/// would. Never run implicitly.
 pub async fn migrate_prisma(pool: &PgPool) -> anyhow::Result<usize> {
     sqlx::raw_sql(
         r#"CREATE TABLE IF NOT EXISTS "_prisma_migrations" (

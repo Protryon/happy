@@ -28,7 +28,6 @@ import { handleConnectCommand } from './commands/connect'
 import { handleAccountCommand } from './commands/account'
 import { takeAccountFlag } from './agentAccounts/agentAccounts'
 import { handleSandboxCommand } from './commands/sandbox'
-import { handleServerCommand } from './commands/server'
 import { spawnHappyCLI } from './utils/spawnHappyCLI'
 import { claudeCliPath } from './claude/claudeLocal'
 import { isPermissionMode } from './claude/utils/permissionMode'
@@ -127,17 +126,6 @@ Conversation history is preserved on the server, but in-flight tool calls are in
   } else if (subcommand === 'sandbox') {
     try {
       await handleSandboxCommand(args.slice(1));
-    } catch (error) {
-      console.error(chalk.red('Error:'), error instanceof Error ? error.message : 'Unknown error')
-      if (process.env.DEBUG) {
-        console.error(error)
-      }
-      process.exit(1)
-    }
-    return;
-  } else if (subcommand === 'server') {
-    try {
-      await handleServerCommand(args.slice(1));
     } catch (error) {
       console.error(chalk.red('Error:'), error instanceof Error ? error.message : 'Unknown error')
       if (process.env.DEBUG) {

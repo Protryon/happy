@@ -1,6 +1,4 @@
 packages:
   - "packages/happy-cli"
-  - "packages/happy-server"
-  - "packages/happy-server-self-host"
   - "packages/happy-wire"
   - "packages/happy-push-server"

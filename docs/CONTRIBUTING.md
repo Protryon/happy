@@ -87,11 +87,15 @@ To sandbox dev data, set `HAPPY_HOME_DIR=~/.happy-dev` in your shell before runn
 
 ### Happy Server
 
+The server is `packages/happy-server-rs` (Rust). It needs a Postgres:
+
 ```bash
-pnpm --filter happy-server standalone:dev   # Local server (no Docker needed)
+cd packages/happy-server-rs
+export DATABASE_URL=postgresql://postgres@127.0.0.1:5432/happy HANDY_MASTER_SECRET=dev-secret
+cargo run -- migrate && cargo run -- serve
 ```
 
-Runs on `localhost:3005` with embedded PGlite. Set the native app's server URL in its settings.
+Runs on `localhost:3005`. Set the native app's server URL in its settings.
 
 ## Project Structure
 
@@ -101,7 +105,7 @@ The monorepo includes:
 - **happy-android** — Native Kotlin/Jetpack Compose client
 - **happy-wire** — Shared wire schemas
 - **happy-cli** — Node.js CLI that wraps Claude Code and Codex
-- **happy-server** — Backend for encrypted sync
+- **happy-server-rs** — Backend for encrypted sync (Rust)
 
 For architecture details, check the [docs/](.) folder or ask Happy itself — it knows how the project is set up.
 
