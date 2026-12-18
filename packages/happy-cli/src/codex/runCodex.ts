@@ -341,6 +341,42 @@ export async function runCodex(opts: {
         })));
     };
 
+    /**
+     * A message sent while Codex is working goes into the running turn
+     * (`turn/steer`), so Codex reads it now instead of after the turn ends.
+     * It waits for a turn of its own instead when it cannot steer: no turn is
+     * running, messages already queued must go first, it is a command, it
+     * changes the model, effort or permission mode (a turn's settings are
+     * fixed), or Codex refuses it.
+     */
+    async function steerIntoRunningTurn(
+        text: string,
+        mode: EnhancedMode,
+        attachments: PendingAttachment[],
+    ): Promise<boolean> {
+        if (!client || client.turnId === null || messageQueue.size() > 0) {
+            return false;
+        }
+        if (runningTurnModeHash !== hashCodexEnhancedMode(mode)) {
+            return false;
+        }
+        if (isCodexClearText(text) || parseCodexGoalCommand(text)) {
+            return false;
+        }
+        const imageInputs = await prepareCodexImageInputItems(attachments, { sessionId: session.sessionId });
+        if (attachments.length > 0 && imageInputs.inputItems.length === 0) {
+            return false;
+        }
+        if (!await client.steerTurn(text, imageInputs.inputItems)) {
+            return false;
+        }
+        logger.debug('[Codex] Message sent into the running turn');
+        if (text.trim().length > 0) {
+            messageBuffer.addMessage(text, 'user');
+        }
+        return true;
+    }
+
     const handleUserMessage = createSerialAsyncHandler<UserMessage>(async (message) => {
         if (isUsageCommand(message.content.text)) {
             void replyWithUsage();
@@ -386,6 +422,9 @@ export async function runCodex(opts: {
             appendSystemPrompt: messageAppendSystemPrompt,
             effort: modeResolution.effort,
         };
+        if (await steerIntoRunningTurn(message.content.text, enhancedMode, attachmentsForThisMessage)) {
+            return;
+        }
         const enqueueResult = enqueueCodexUserText({
             text: message.content.text,
             mode: enhancedMode,
@@ -410,6 +449,8 @@ export async function runCodex(opts: {
     let codexCollabReceiverThreadIdsByCall = new Map<string, string[]>();
     let codexCollabToolByCall = new Map<string, string>();
     let activeTurnPermissionMode: PermissionMode | undefined = undefined;
+    // Settings of the last turn sent; turns Codex starts itself carry them on.
+    let runningTurnModeHash: string | null = null;
     session.keepAlive(thinking, 'remote');
     // Periodic keep-alive; store handle so we can clear on exit
     const keepAliveInterval = setInterval(() => {
@@ -1021,6 +1062,7 @@ export async function runCodex(opts: {
                     sandboxManagedByHappy,
                 );
                 activeTurnPermissionMode = message.mode.permissionMode;
+                runningTurnModeHash = hashCodexEnhancedMode(message.mode);
 
                 // Start thread on first turn (thread persists across mode changes)
                 let activeThreadId = client.threadId;

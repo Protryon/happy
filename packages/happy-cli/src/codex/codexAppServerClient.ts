@@ -43,6 +43,7 @@ import type {
     ThreadGoalClearResponse,
     Thread,
     InterruptConversationParams,
+    TurnSteerParams,
     ReviewDecision,
     EventMsg,
     JsonRpcRequest,
@@ -1242,6 +1243,36 @@ export class CodexAppServerClient {
 
         const aborted = await completion;
         return { aborted };
+    }
+
+    /**
+     * Hand a message to the running turn (`turn/steer`) so Codex reads it now
+     * rather than after the turn. False when there is no running turn or Codex
+     * refuses: the turn just ended, or it is one Codex will not steer (a
+     * review, a compaction). The caller then sends it as a turn of its own.
+     */
+    async steerTurn(prompt: string, extraInputItems: InputItem[] = []): Promise<boolean> {
+        const threadId = this._threadId;
+        const turnId = this._turnId;
+        if (!threadId || !turnId) {
+            return false;
+        }
+        const input: InputItem[] = [];
+        if (prompt.length > 0) {
+            input.push({ type: 'text', text: prompt });
+        }
+        input.push(...extraInputItems);
+        if (input.length === 0) {
+            return false;
+        }
+        const params: TurnSteerParams = { threadId, input, expectedTurnId: turnId };
+        try {
+            await this.request('turn/steer', params);
+            return true;
+        } catch (err) {
+            logger.debug('[CodexAppServer] turn/steer refused; the message waits for its own turn:', err);
+            return false;
+        }
     }
 
     async interruptTurn(opts?: { timeoutMs?: number }): Promise<void> {

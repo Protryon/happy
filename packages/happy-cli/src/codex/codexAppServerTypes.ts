@@ -219,6 +219,13 @@ export type InterruptConversationParams = {
     turnId: string;
 };
 
+/** `turn/steer`: add input to the running turn; fails unless `expectedTurnId` is the active turn. */
+export type TurnSteerParams = {
+    threadId: ThreadId;
+    input: InputItem[];
+    expectedTurnId: string;
+};
+
 export type InterruptConversationResponse = {
     abortReason: TurnAbortReason;
 };
