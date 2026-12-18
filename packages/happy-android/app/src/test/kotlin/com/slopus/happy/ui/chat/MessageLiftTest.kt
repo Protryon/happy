@@ -182,6 +182,26 @@ class MessageLiftTest {
     }
 
     @Test
+    fun clearingTheSelectionKeepsTheWordsUpUntilSomethingIsCopied() {
+        showRelay(listOf(user("Hello there")))
+        rule.node(MessageTags.USER_BODY).performTouchInput { longClick() }
+        rule.waitForIdle()
+        rule.node(MessageLiftTags.SELECT).performClick()
+        rule.waitForIdle()
+        // A tap on the words clears the selection, to start a narrower one; it doesn't put the message back.
+        rule.node(MessageLiftTags.MESSAGE).performTouchInput { click(center) }
+        rule.waitForIdle()
+        assertTrue("still lifted after the selection cleared", lifted())
+        assertEquals(2, rule.onAllNodesWithText("Hello there", useUnmergedTree = true).fetchSemanticsNodes().size)
+        // Copying (the selection toolbar's Copy) puts it back.
+        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("", "there"))
+        rule.waitForIdle()
+        rule.mainClock.advanceTimeBy(300)
+        rule.waitForIdle()
+        assertTrue("put back once copied", !lifted())
+    }
+
+    @Test
     fun anAnswerLiftsOnACard() {
         val answer = ChatReduction.buildRow(ChatMessage.AgentText("a", 2, "The redirect loops because the cookie is never written."), true)!!
         showRelay(listOf(answer, user("Why does it loop?")))

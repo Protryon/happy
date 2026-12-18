@@ -1,5 +1,6 @@
 package com.slopus.happy.ui.chat
 
+import android.content.ClipboardManager
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.spring
@@ -26,6 +27,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -63,6 +65,7 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -447,11 +450,24 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCard(color: Col
     )
 }
 
-/** The lifted words laid out again in a SelectionContainer, all selected once laid out; [onDone] once nothing is. */
+/**
+ * The lifted words laid out again in a SelectionContainer, all selected once
+ * laid out; [onDone] once something is copied. A tap that clears the
+ * selection keeps the words up to select again (long-press a word, drag its
+ * handles); Back or a tap outside puts the message back.
+ */
 @Composable
 private fun SelectingWords(lifted: MessageLift.Lifted, scrolled: Int, onDone: () -> Unit) {
     val state = rememberSelectionState()
     val colors = HappyTheme.colors
+    val context = LocalContext.current
+    var copied by remember(lifted) { mutableStateOf(false) }
+    DisposableEffect(context) {
+        val clipboard = context.getSystemService(ClipboardManager::class.java)
+        val listener = ClipboardManager.OnPrimaryClipChangedListener { copied = true }
+        clipboard?.addPrimaryClipChangedListener(listener)
+        onDispose { clipboard?.removePrimaryClipChangedListener(listener) }
+    }
     Box(
         Modifier
             .fillMaxSize()
@@ -470,7 +486,7 @@ private fun SelectingWords(lifted: MessageLift.Lifted, scrolled: Int, onDone: ()
         if (total > 0) state.select(range)
         snapshotFlow { state.selectedTexts.isNotEmpty() }.first { it }
         LiftSelected.selected?.invoke(state.selectedTexts.joinToString("") { it.text })
-        snapshotFlow { state.selectedTexts.isEmpty() }.first { it }
+        snapshotFlow { copied }.first { it }
         onDone()
     }
 }
