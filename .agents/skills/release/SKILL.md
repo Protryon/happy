@@ -64,7 +64,7 @@ Ask which component to release:
 
 - **CLI** — npm package `happy`
 - **Mobile** — Native iOS + Android builds
-- **Server** — Docker image + K8s deploy via TeamCity
+- **Server** — ghcr image from the `server-image` workflow, deployed from the private cluster repo
 - **Docs** — GitHub Pages (separate repo)
 
 Present these as options. Wait for the user to pick.
@@ -367,16 +367,15 @@ reuse an existing tag.
 
     Package:     packages/happy-server-rs
     Dockerfile:  Dockerfile.server
-    Image:       docker.korshakov.com/handy-server:{version}
-    K8s:         1 replica, port 3005 (the manifests left with the deleted TS server package)
+    Image:       ghcr.io/<owner>/happy-server:sha-<short>  (built by .github/workflows/server-image.yml on push to main)
+    Deploy:      the private cluster repo pins the sha tag; 1 replica, strategy Recreate
 
-Server releases go through TeamCity (`Lab_HappyServer`). The config is in the TeamCity UI, not in the repo.
+1. Step 0 above: the commit must be on `origin/main`. The workflow only builds pushed `main`.
+2. Wait for the `server-image` run for that commit to succeed (`gh run list --workflow server-image.yml`).
+3. Bump the image tag (init container and server) in the cluster repo, commit, push. Its init container runs `happy-server-rs migrate` (migrations embedded from `packages/happy-server-rs/migrations`).
+4. Check the pod comes up and `/health` answers.
 
-Build: compiles packages/happy-server-rs (rust:1.99). Migrations run with `happy-server-rs migrate` (embedded from packages/happy-server-rs/migrations).
-Secrets from Vault: handy-db, handy-master, handy-github, handy-files, handy-e2b, handy-revenuecat, handy-elevenlabs.
-Redis: happy-redis StatefulSet (redis:7-alpine, 1Gi persistent volume).
-
-Guide the user to trigger the TeamCity build.
+Don't write the cluster repo's hostnames, secrets or layout into this public repo.
 
 ---
 

@@ -1,6 +1,6 @@
 # Deployment
 
-This document describes how to deploy the Happy backend (`packages/happy-server-rs`, the Rust server; the TypeScript `packages/happy-server` it replaced has been deleted) and the infrastructure it expects.
+This document describes how to deploy the Happy backend (`packages/happy-server-rs`) and the infrastructure it expects.
 
 ## Runtime overview
 - **App server:** `happy-server-rs serve` (HTTP + Socket.IO, one process per database).
@@ -13,41 +13,33 @@ This document describes how to deploy the Happy backend (`packages/happy-server-
    - Required for all persisted data.
    - Configure via `DATABASE_URL`.
 
-2. **Redis**
-   - Not used by the Rust server. Only the deleted TS server needed it (`REDIS_URL`); see
-     "Rolling back to the TS server".
-
-3. **S3-compatible storage**
+2. **S3-compatible storage** (optional)
    - Used for avatars and other uploaded assets.
    - Configure via `S3_HOST`, `S3_PORT`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_BUCKET`, `S3_PUBLIC_URL`, `S3_USE_SSL`.
-   - **Deployed separately** — not managed by this repo's Kubernetes manifests. In prod, the S3-compatible service (MinIO or similar) behind `S3_PUBLIC_URL` is provisioned and managed by external infrastructure. The app only consumes it via env vars: `S3_PUBLIC_URL` is set in the Deployment, and credentials come from Vault via ExternalSecret (`/handy-files`).
    - If `S3_HOST` is unset, the server falls back to local filesystem storage (`./data/files/`).
 
 ## Environment variables
 **Required**
 - `DATABASE_URL`: Postgres connection string.
 - `HANDY_MASTER_SECRET`: master key for auth tokens and server-side encryption.
-- `S3_HOST`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_BUCKET`, `S3_PUBLIC_URL`: object storage config.
 
 **Common**
 - `PORT`: API server port (default `3005`).
 - `METRICS_ENABLED`: set to `false` to disable metrics server.
 - `METRICS_PORT`: metrics server port (default `9090`).
-- `S3_PORT`: optional S3 port.
-- `S3_USE_SSL`: `true`/`false` (default `true`).
+- `HAPPY_WORKERS`: worker threads (default: the CPUs the container may use).
+- `HAPPY_REGISTRATION`: `closed` refuses unknown keys at `/v1/auth` once an account exists.
+- `DATA_DIR`: local storage root (default `./data`), used when `S3_HOST` is unset.
+- S3: `S3_HOST`, `S3_PORT`, `S3_USE_SSL` (default `true`), `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_BUCKET`, `S3_REGION`, `S3_PUBLIC_URL`.
 
 **Optional integrations**
-- GitHub OAuth/App: `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_APP_ID`, `GITHUB_PRIVATE_KEY`, `GITHUB_WEBHOOK_SECRET`, plus redirect URL/URI.
-  - `GITHUB_REDIRECT_URL` is used by the OAuth callback handler.
-  - `GITHUB_REDIRECT_URI` is used by the GitHub App initializer.
-- Voice: `ELEVENLABS_API_KEY` (required for `/v1/voice/conversations` in production).
-- Subscriptions: none. The server no longer checks subscriptions (the phones track them with RevenueCat), so `REVENUECAT_API_KEY` is unused and can be removed from deployments.
+- GitHub OAuth: `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_REDIRECT_URL` (the OAuth callback).
 - Debug logging: `DANGEROUSLY_LOG_TO_SERVER_FOR_AI_AUTO_DEBUGGING` (enables file logging + dev log endpoint).
 
 ## Docker image
-A production Dockerfile is provided at `Dockerfile.server`. It runs the Rust
-server (`packages/happy-server-rs`), which is wire-compatible with the former
-TS server and uses the same schema.
+`Dockerfile.server` builds the Rust server (`packages/happy-server-rs`). The
+`server-image` workflow builds it on every push to `main` that touches the server
+and publishes `ghcr.io/<owner>/happy-server:sha-<short>` (and `latest`).
 
 Key notes:
 - The server defaults to port `3005` (set `PORT` explicitly in container environments).
@@ -57,93 +49,15 @@ Key notes:
 - The Rust server is one process per database: no Redis adapter, and a Postgres
   advisory lock keeps a second instance from starting. Run one replica, and deploy
   by stopping the old pod before starting the new one (`strategy: Recreate`).
-- `HAPPY_WORKERS` sets the worker threads (default: the CPUs the container may use).
 
-## Kubernetes manifests
-The example manifests (`handy.yaml`: Deployment + Service + ExternalSecrets;
-`happy-redis.yaml`) lived in `packages/happy-server/deploy` and were deleted with
-the TS server; see git history.
+## Deployment
 
-The deployment config expects:
-- Prometheus scraping annotations on port `9090`.
-- A secret named `handy-secrets` populated by ExternalSecrets.
-- A service mapping port `3000` to container port `3005`.
-
-## Production deployment order
-
-The `Lab_HappyServer` TeamCity build runs Build, Push, and its private Deploy
-recipe in order. The recipe runs the migrations (now `happy-server-rs migrate`) in a one-off
-Kubernetes Job using the new image and `handy-secrets`, then applies
-`handy.yaml` and waits for the rollout. A failed migration exits before apply.
-
-Production migrations run before the rolling update, so they must remain
-compatible with the currently running release; destructive changes require an
-expand/contract deployment.
-
-## Rolling back to the TS server
-
-Production switched to the Rust server in `922bde535` ("Run the Rust server in
-production"). Every commit before it, up to `88aefd73f`, builds the TS image
-from `Dockerfile.server`.
-
-1. **Image.** Redeploy the last `docker.korshakov.com/handy-server` tag that
-   TeamCity built before `922bde535`, or run `Lab_HappyServer` on `88aefd73f`.
-   On `main`, `git revert 922bde535` restores both `Dockerfile.server` and
-   `handy.yaml` in one commit.
-2. **Manifest.** The TS settings in `handy.yaml`, as before `922bde535`:
-   - `replicas: 3`
-   - `strategy: RollingUpdate` with `maxUnavailable: 0`, `maxSurge: 2`
-   - `REDIS_URL=redis://happy-redis:6379` back in `env`; remove `HAPPY_WORKERS`
-   - readiness probe `initialDelaySeconds: 30`, `periodSeconds: 60`, `timeoutSeconds: 30`
-   - PodDisruptionBudget `minAvailable: 1` (instead of `maxUnavailable: 1`)
-
-   The `happy-redis` StatefulSet stays deployed under the Rust server, so the
-   TS adapter finds it.
-3. **Order.** The rollback rollout uses the new strategy (RollingUpdate), so the
-   Rust pod and the new TS pods would serve side by side for a while. Writes stay
-   correct (every seq is an atomic `UPDATE … RETURNING`), but sockets on the Rust
-   pod cannot reach RPC targets or rooms on the TS pods, and the reverse. Stop the
-   Rust pod first:
-   `kubectl scale deployment/handy-server --replicas=0`, then apply the TS
-   manifest. The Rust server's advisory lock is per session, so it is released
-   when the pod exits; the TS server never takes it.
-4. **Migrations.** Nothing to undo. `happy-server-rs migrate` applies the same
-   Prisma migrations with the same checksums the TS tooling used. Its only
-   schema, the history offload tables below, is additive and the TS server
-   ignores it. Sessions the TS server deletes leave their pages behind (see
-   "History offload").
-5. **History.** The TS server reads only Postgres. If `HISTORY_OFFLOAD=retain`
-   ever ran, old history lives only in object storage, so put it back before
-   the switch:
-   - Restart the Rust server with `HISTORY_OFFLOAD=shadow`, so it stops deleting.
-     Reads keep merging pages until every row is back.
-   - Run `happy-server-rs rehydrate` once, for example as a one-off Job from the
-     same image and secrets. It copies every offloaded page's rows back into
-     `SessionMessage`, one transaction per page. It is idempotent and resumable,
-     so a failed or interrupted run is simply run again. `--session <id>` does
-     one session. The table needs room for every offloaded row again.
-   - Go on with the rollback once it reports `done: … 0 failed`. A second run
-     must report `done: 0 pages`.
-
-   With `HISTORY_OFFLOAD=shadow` or `off` (never `retain`), every message is
-   still in Postgres and there is nothing to do.
-
-Data written by the Rust server is valid for the TS server:
-- **`Session.updatedAt` / `Account.updatedAt`.** Group commit bumps them once per
-  batch instead of once per message. The value is the batch's write time, at or
-  after every message in it, and it still increases. So `/v1/sessions` (ordered
-  by `updatedAt`) sorts the same, and `/v2/sessions?changedSince=` still reports
-  the session as changed.
-- **User and session seqs.** Batches take consecutive ranges from the same
-  `Account.seq` and `Session.seq` counters with one atomic `UPDATE`, so nothing
-  is skipped or reused. The TS server continues from the stored values, and
-  clients see no gap or repeat.
-- **Message rows** have the TS shape: client-side millisecond `createdAt` and
-  `updatedAt`, cuid ids, `{"t":"encrypted","c":…}` jsonb content.
-- **Other differences** are not stored state (see
-  `packages/happy-server-rs/QUIRKS.md`, "Known deviations"). One exception:
-  avatar thumbhashes computed by the Rust server can differ slightly for
-  resized images (deviation 15). They stay valid.
+The only deployment is a private cluster repo that pins the image by its
+`sha-<short>` tag. To upgrade: push to `main`, wait for the `server-image` run to
+succeed, then bump the tag there. The pod runs `happy-server-rs migrate` in an
+init container before `serve`, so migrations must stay compatible with the
+release still running until the pod is replaced; destructive changes need an
+expand/contract rollout.
 
 ## History offload
 
@@ -163,8 +77,10 @@ storage (`packages/happy-server-rs/src/history.rs`):
 
 Reads merge in every mode once an offloaded page exists, so switching from
 `retain` back to `shadow` or `off` stops the deletion but keeps old history
-readable. `happy-server-rs rehydrate` puts the rows back (see "Rolling back to
-the TS server").
+readable. To put every row back in Postgres: run with `HISTORY_OFFLOAD=shadow`,
+then run `happy-server-rs rehydrate` once (idempotent and resumable, one
+transaction per page, `--session <id>` for one session) until it reports
+`done: … 0 failed`; a second run must report `done: 0 pages`.
 
 **Pages.** A page is the rows of one session with seq in `[startSeq, endSeq]`
 (1000 rows or 4 MiB at most): zstd-compressed JSON with each row's id, seq,
@@ -203,8 +119,7 @@ session's objects and rows after the delete commits.
 History in the bucket is safe for three reasons:
 - message content is encrypted on the client;
 - object names carry the secret-keyed prefix;
-- anonymous listing stays disabled on the bucket (`?list-type=2` on
-  `files.cluster-fluster.com/happy/` returns 403).
+- anonymous listing must stay disabled on the bucket.
 
 Re-enabling anonymous ListBucket would expose every history object name.
 
@@ -253,7 +168,7 @@ Any `bad` page, shadow `mismatch` or verifier `mismatch` is a bug. Shadow
 a page that cannot be read fails the read that needs it with a 500.
 
 **Rollout plan** (not executed):
-1. **Shadow.** Deploy with `HISTORY_OFFLOAD=shadow`; the deploy runs the
+1. **Shadow.** Deploy with `HISTORY_OFFLOAD=shadow`; the init container runs the
    migration first.
    - For the first backfill, start with the defaults (500 rows/s, one session
      at a time: about 43M rows a day). If Postgres CPU and I/O stay
@@ -276,10 +191,8 @@ a page that cannot be read fails the read that needs it with a 500.
    not shrink by itself. Reclaiming the disk needs `pg_repack` or `VACUUM FULL`
    (which locks the table).
 
-**Cleanup.** After a rollback to the TS server, sessions it deletes keep their
-pages. The Rust server's verifier removes such pages when it samples them. In
-`shadow` mode every page can be dropped at any time: delete the `history/`
-prefix of the bucket, then `TRUNCATE "SessionMessagePage",
+**Cleanup.** In `shadow` mode every page can be dropped at any time: delete the
+`history/` prefix of the bucket, then `TRUNCATE "SessionMessagePage",
 "SessionMessageLocalId"`. Never do this after `retain` without running
 `rehydrate` first.
 

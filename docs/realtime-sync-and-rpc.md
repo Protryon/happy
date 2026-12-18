@@ -4,7 +4,6 @@ This is the high-level doc for how Happy uses Socket.IO for realtime sync and po
 
 Related docs:
 - `protocol.md`: wire contract, event names, and payload shapes
-- `multi-process.md`: deeper notes about cross-replica behavior, failure modes, and test history
 - `backend-architecture.md`: server subsystem overview
 - `cli-architecture.md`: daemon and client-side socket ownership
 
@@ -69,6 +68,3 @@ If this path is flaky, the first things to check are:
 - RPC success/failure rate
 - RPC latency
 - websocket connection churn
-- Redis stream lag
-
-Use `multi-process.md` for the deeper cross-replica and failure-mode details.

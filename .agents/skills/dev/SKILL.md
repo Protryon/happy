@@ -25,7 +25,7 @@ To undo: `npm unlink -g happy && npm i -g happy@latest`.
 ## Packages
 
     packages/happy-cli     # the `happy` CLI and daemon, published to npm
-    packages/happy-server-rs # Rust sync server (Dockerfile.server), deployed via TeamCity
+    packages/happy-server-rs # Rust sync server (Dockerfile.server), deployed from the private cluster repo
     packages/happy-ios     # native Swift/UIKit client
     packages/happy-android # native Kotlin/Compose client
     packages/happy-wire    # shared Zod schemas + wire types
