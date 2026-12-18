@@ -549,6 +549,57 @@ describe('CodexAppServerClient sandbox integration', () => {
         await client.disconnect();
     });
 
+    it('a late completion for an earlier turn keeps the turn Codex started after it', async () => {
+        let stdoutRef: (NodeJS.ReadableStream & { push: (chunk: string) => void }) | null = null;
+        const proc = createMockProcess({
+            pid: 2102,
+            onRequest: (msg, stdout) => {
+                stdoutRef = stdout;
+                if (msg.method === 'thread/start' && msg.id != null) {
+                    setTimeout(() => {
+                        pushJsonLine(stdout, {
+                            id: msg.id,
+                            result: {
+                                thread: { id: 'thread-1', path: '/tmp/thread-1' },
+                                model: 'gpt-test',
+                                modelProvider: 'openai',
+                                cwd: '/tmp/project',
+                                approvalPolicy: 'on-request',
+                                sandbox: { type: 'readOnly' },
+                                reasoningEffort: null,
+                            },
+                        });
+                    }, 0);
+                }
+            },
+        });
+        mockSpawn.mockImplementationOnce(() => proc);
+
+        const { CodexAppServerClient } = await import('./codexAppServerClient');
+        const client = new CodexAppServerClient();
+        const events: Array<{ type: string; [key: string]: unknown }> = [];
+        client.setEventHandler((msg) => {
+            events.push(msg as { type: string; [key: string]: unknown });
+        });
+
+        await client.connect();
+        await client.startThread({
+            model: 'gpt-test',
+            cwd: '/tmp/project',
+            approvalPolicy: 'on-request',
+            sandbox: 'read-only',
+        });
+
+        pushJsonLine(stdoutRef!, { method: 'turn/started', params: { threadId: 'thread-1', turn: { id: 'turn-a' } } });
+        pushJsonLine(stdoutRef!, { method: 'turn/started', params: { threadId: 'thread-1', turn: { id: 'turn-b' } } });
+        pushJsonLine(stdoutRef!, { method: 'turn/completed', params: { threadId: 'thread-1', turn: { id: 'turn-a', status: 'completed' } } });
+        await waitFor(() => events.some((event) => event.type === 'task_complete' && event.turn_id === 'turn-a'));
+
+        expect(client.turnId).toBe('turn-b');
+
+        await client.disconnect();
+    });
+
     it('force-restarts promptly when turn interrupt RPC does not respond', async () => {
         const firstProcessRequests: MockRpcMessage[] = [];
         const secondProcessRequests: MockRpcMessage[] = [];

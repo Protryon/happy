@@ -786,7 +786,11 @@ export async function runCodex(opts: {
             }
         }
         if (msg.type === 'task_complete' || msg.type === 'turn_aborted') {
-            if (thinking) {
+            // Codex can already be running the next turn it started itself
+            // (a goal continuing, a queued steer); the session stays busy then.
+            const endedTurnId = typeof (msg as any).turn_id === 'string' ? (msg as any).turn_id : null;
+            const nextTurnRunning = endedTurnId !== null && client.turnId !== null && client.turnId !== endedTurnId;
+            if (thinking && !nextTurnRunning) {
                 logger.debug('thinking completed');
                 thinking = false;
                 session.keepAlive(thinking, 'remote');
@@ -1095,10 +1099,12 @@ export async function runCodex(opts: {
                 reasoningProcessor.abort();  // Use abort to properly finish any in-progress tool calls
                 diffProcessor.reset();
                 activeTurnPermissionMode = undefined;
-                thinking = false;
+                // Codex may have started its next turn on its own before this
+                // ran; marking the session idle then would hide Stop while it works.
+                thinking = client.turnId !== null;
                 session.keepAlive(thinking, 'remote');
                 emitReadyIfIdle({
-                    pending,
+                    pending: pending ?? (thinking ? client.turnId : null),
                     queueSize: () => messageQueue.size(),
                     shouldExit,
                     sendReady,

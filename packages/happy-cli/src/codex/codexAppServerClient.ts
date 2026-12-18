@@ -344,7 +344,7 @@ export class CodexAppServerClient {
         const aborted = status === 'cancelled' || status === 'canceled' || status === 'aborted' || status === 'interrupted';
 
         this.tryResolvePendingTurn(aborted, turnId, source);
-        this._turnId = null;
+        this.clearTurnId(turnId);
 
         if (turnId && this.completedTurnIds.has(turnId)) {
             return;
@@ -1060,6 +1060,18 @@ export class CodexAppServerClient {
     }
 
     /**
+     * Forget the running turn once `endedTurnId` ends. A late completion for an
+     * earlier turn must not clear the one Codex started after it (a goal
+     * continuing, a queued steer): that turn would keep running with no id to
+     * interrupt, so Stop would do nothing.
+     */
+    private clearTurnId(endedTurnId: string | null): void {
+        if (endedTurnId === null || endedTurnId === this._turnId) {
+            this._turnId = null;
+        }
+    }
+
+    /**
      * A turn is running: one this client started and awaits, or one Codex
      * reported starting on its own (a goal continuing, a steered prompt),
      * which only `_turnId` records.
@@ -1590,7 +1602,7 @@ export class CodexAppServerClient {
                         turnId,
                         `codex/event/${msg.type}`,
                     );
-                    this._turnId = null;
+                    this.clearTurnId(turnId);
                 }
             }
             return;
