@@ -439,46 +439,6 @@ export async function scenario(t, { sql }) {
     await step(t, 'machine-update-state other machine', all, mu('machine-update-state', { machineId: 'mach-2', daemonState: 'ds-2', expectedVersion: 0 }, 46));
     await step(t, 'machine-update-state numeric id', all, mu('machine-update-state', { machineId: 9, daemonState: 'x', expectedVersion: 0 }, 47));
 
-    // sessionSubscribeHandler
-    await step(t, 'subscribe from ui', all, () => ui.emit('session-subscribe', { sids: [sid] }, 50));
-    await step(t, 'subscribe invalid', all, () => daemon.emit('session-subscribe', { sids: [] }, 51));
-    await step(t, 'subscribe invalid type', all, () => daemon.emit('session-subscribe', { sids: [1] }, 52));
-    await step(t, 'subscribe no data', all, () => daemon.emit('session-subscribe', undefined, 53));
-    await step(t, 'subscribe', all, () => daemon.emit('session-subscribe', { sids: [sid, 'nope', sid, sid2] }, 54));
-    await step(t, 'message reaches subscriber', all, () => ss.emit('message', { sid, message: 'to-daemon' }));
-    await step(t, 'update reaches subscriber', all, um({ sid, metadata: 'meta-1d', expectedVersion: 2 }, 55));
-    await step(t, 'unsubscribe', all, () => daemon.emit('session-unsubscribe', { sids: [sid, 'zzz'] }, 56));
-    await step(t, 'message after unsubscribe', all, () => ss.emit('message', { sid, message: 'after-unsub' }));
-
-    // artifactUpdateHandler
-    const A = 'a1b2c3d4-0000-4000-8000-000000000001';
-    const ar = (ev, d, ack) => () => ui.emit(ev, d, ack);
-    await step(t, 'artifact-create invalid', all, ar('artifact-create', { id: A, header: 'aGVsbG8=', body: 1, dataEncryptionKey: 'a2V5' }, 60));
-    await step(t, 'artifact-create bad base64', all, ar('artifact-create', { id: A, header: '!!!', body: 'Ym9keQ==', dataEncryptionKey: 'a2V5' }, 61));
-    await step(t, 'artifact-create', all, ar('artifact-create', { id: A, header: 'aGVsbG8=', body: 'Ym9keQ==', dataEncryptionKey: 'a2V5' }, 62));
-    await step(t, 'artifact-create idempotent', all, ar('artifact-create', { id: A, header: 'eA==', body: 'eA==', dataEncryptionKey: 'eA==' }, 63));
-    await step(t, 'artifact-create other account', [ui2], () => ui2.emit('artifact-create', { id: A, header: 'eA==', body: 'eA==', dataEncryptionKey: 'eA==' }, 64));
-    await step(t, 'artifact-read', all, ar('artifact-read', { artifactId: A }, 65));
-    await step(t, 'artifact-read missing', all, ar('artifact-read', { artifactId: 'nope' }, 66));
-    await step(t, 'artifact-read invalid', all, ar('artifact-read', {}, 67));
-    await step(t, 'artifact-update nothing', all, ar('artifact-update', { artifactId: A }, 68));
-    await step(t, 'artifact-update bad header', all, ar('artifact-update', { artifactId: A, header: { data: 1, expectedVersion: 1 } }, 69));
-    await step(t, 'artifact-update bad body', all, ar('artifact-update', { artifactId: A, body: 'x' }, 70));
-    await step(t, 'artifact-update mismatch', all, ar('artifact-update', { artifactId: A, header: { data: 'eQ==', expectedVersion: 5 }, body: { data: 'eQ==', expectedVersion: 1 } }, 71));
-    await step(t, 'artifact-update header', all, ar('artifact-update', { artifactId: A, header: { data: 'aGVhZGVyMg==', expectedVersion: 1 } }, 72));
-    await step(t, 'artifact-update both', all, ar('artifact-update', { artifactId: A, header: { data: 'aDM=', expectedVersion: 2 }, body: { data: 'YjI=', expectedVersion: 1 } }, 73));
-    await step(t, 'artifact-update bad base64', all, ar('artifact-update', { artifactId: A, body: { data: '@@', expectedVersion: 2 } }, 74));
-    await step(t, 'artifact-delete missing', all, ar('artifact-delete', { artifactId: 'nope' }, 75));
-    await step(t, 'artifact-delete', all, ar('artifact-delete', { artifactId: A }, 76));
-    await step(t, 'artifact-read after delete', all, ar('artifact-read', { artifactId: A }, 77));
-
-    // accessKeyHandler
-    await step(t, 'access-key-get', all, () => daemon.emit('access-key-get', { sessionId: sid, machineId: 'mach-1' }, 80));
-    await step(t, 'access-key-get none', all, () => daemon.emit('access-key-get', { sessionId: sid2, machineId: 'mach-1' }, 81));
-    await step(t, 'access-key-get missing machine', all, () => daemon.emit('access-key-get', { sessionId: sid, machineId: 'nope' }, 82));
-    await step(t, 'access-key-get invalid', all, () => daemon.emit('access-key-get', { sessionId: sid }, 83));
-    await step(t, 'access-key-get null data', all, () => daemon.emit('access-key-get', null, 84));
-
     // rpcHandler
     await step(t, 'rpc-register invalid', all, () => daemon.emit('rpc-register', { method: '' }));
     await step(t, 'rpc-register null', all, () => daemon.emit('rpc-register', null));

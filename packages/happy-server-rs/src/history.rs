@@ -1118,36 +1118,6 @@ pub async fn read_seq(app: &App, sid: &str, before: Option<i64>, after: i64, tak
     Ok(rows)
 }
 
-/// v1 `GET /messages`: the `take` latest rows by (createdAt, seq), descending.
-pub async fn read_latest(app: &App, sid: &str, take: i64) -> anyhow::Result<Vec<Message>> {
-    let rows_sql = format!(r#"SELECT {} FROM "SessionMessage" WHERE "sessionId" = $1 ORDER BY "createdAt" DESC, "seq" DESC LIMIT $2"#, MESSAGE_COLS);
-    if !merging(app) {
-        return Ok(sqlx::query(&rows_sql).bind(sid).bind(take).fetch_all(&app.pool).await?.iter().map(message_from_row).collect());
-    }
-    // A page's newest row ranks it; the doubled limit covers ties on createdAt.
-    let pages_sql = format!(r#"{} WHERE "sessionId" = $1 AND "state" = 'offloaded' ORDER BY "maxCreatedAt" DESC, "endSeq" DESC LIMIT $2 * 2"#, META_SELECT);
-    let (mut rows, mut pages) = merged(app, &rows_sql, &pages_sql, sid, None, take).await?;
-    let key = |m: &Message| (std::cmp::Reverse(m.created_at), std::cmp::Reverse(m.seq));
-    rows.sort_by_key(key);
-    pages.sort_by_key(|p| (std::cmp::Reverse(p.max_created), std::cmp::Reverse(p.end)));
-    let n = take.max(0) as usize;
-    let mut ids: HashSet<String> = rows.iter().map(|m| m.id.clone()).collect();
-    for p in pages {
-        if n > 0 && rows.len() >= n && p.max_created < rows[n - 1].created_at {
-            break;
-        }
-        let file = page_cached(app, &p).await?;
-        for r in &file.rows {
-            if ids.insert(r.id.clone()) {
-                rows.push(Message::from(r));
-            }
-        }
-        rows.sort_by_key(key);
-    }
-    rows.truncate(n);
-    Ok(rows)
-}
-
 /// A row known only from `SessionMessageLocalId` (its row was deleted), read from
 /// the page holding its seq. For the duplicate checks of message writes.
 pub async fn paged_row(app: &App, sid: &str, local_id: &str, seq: i32) -> anyhow::Result<PageRow> {

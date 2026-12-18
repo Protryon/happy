@@ -57,19 +57,19 @@ export async function scenario(t, { sql }) {
     await login(t, 1, 'auth again');
 
     // URL and body parsing edge cases
-    await t.req('malformed escape param', 'GET', '/v1/sessions/%E0%A4%A/messages', { headers: H });
-    await t.req('encoded slash param', 'GET', '/v1/sessions/a%2Fb/messages', { headers: H });
+    await t.req('malformed escape param', 'GET', '/v3/sessions/%E0%A4%A/messages', { headers: H });
+    await t.req('encoded slash param', 'GET', '/v3/sessions/a%2Fb/messages', { headers: H });
     await t.req('double slash', 'GET', '//v1/sessions', { headers: H });
-    await t.req('empty param', 'GET', '/v1/sessions//messages', { headers: H });
+    await t.req('empty param', 'GET', '/v3/sessions//messages', { headers: H });
     await t.req('empty trailing param', 'DELETE', '/v1/sessions/', { headers: H });
-    await t.req('long param', 'GET', '/v1/sessions/' + 'a'.repeat(101) + '/messages', { headers: H });
-    await t.req('param 100', 'GET', '/v1/sessions/' + 'a'.repeat(100) + '/messages', { headers: H });
-    await t.req('long escaped param', 'GET', '/v1/sessions/' + '%41'.repeat(60) + '/messages', { headers: H });
-    await t.req('percent param', 'GET', '/v1/sessions/a%25b%2F%3F/messages', { headers: H });
+    await t.req('long param', 'GET', '/v3/sessions/' + 'a'.repeat(101) + '/messages', { headers: H });
+    await t.req('param 100', 'GET', '/v3/sessions/' + 'a'.repeat(100) + '/messages', { headers: H });
+    await t.req('long escaped param', 'GET', '/v3/sessions/' + '%41'.repeat(60) + '/messages', { headers: H });
+    await t.req('percent param', 'GET', '/v3/sessions/a%25b%2F%3F/messages', { headers: H });
     await t.req('escaped static', 'GET', '/v1/%73essions', { headers: H });
     await t.req('bad escape in query', 'GET', '/v2/sessions?limit=%zz', { headers: H });
     await t.req('bad escape 404', 'GET', '/nope/%zz?x=1');
-    await t.req('overlong utf8', 'GET', '/v1/sessions/%C0%80/messages', { headers: H });
+    await t.req('overlong utf8', 'GET', '/v3/sessions/%C0%80/messages', { headers: H });
     await t.req('empty query', 'GET', '/v1/sessions?', { headers: H });
     await t.req('case sensitive', 'GET', '/V1/SESSIONS', { headers: H });
     await t.req('head json route', 'HEAD', '/v1/account/settings', { headers: H });
@@ -142,13 +142,6 @@ export async function scenario(t, { sql }) {
     const s3 = await t.req('create 3', 'POST', '/v1/sessions', { body: { tag: 't3', metadata: 'm', dataEncryptionKey: '' }, headers: H });
     await t.req('create other user', 'POST', '/v1/sessions', { body: { tag: 't1', metadata: 'other' }, headers: H2 });
     await t.req('list v1', 'GET', '/v1/sessions', { headers: H });
-    await t.req('active', 'GET', '/v2/sessions/active', { headers: H });
-    await t.req('active limit', 'GET', '/v2/sessions/active?limit=2', { headers: H });
-    await t.req('active limit 0', 'GET', '/v2/sessions/active?limit=0', { headers: H });
-    await t.req('active limit big', 'GET', '/v2/sessions/active?limit=501', { headers: H });
-    await t.req('active limit float', 'GET', '/v2/sessions/active?limit=1.5', { headers: H });
-    await t.req('active limit empty', 'GET', '/v2/sessions/active?limit=', { headers: H });
-    await t.req('active limit twice', 'GET', '/v2/sessions/active?limit=1&limit=2', { headers: H });
     const p1 = await t.req('v2 page 1', 'GET', '/v2/sessions?limit=1', { headers: H });
     const p2 = await t.req('v2 page 2', 'GET', '/v2/sessions?limit=1&cursor=' + p1.nextCursor, { headers: H });
     await t.req('v2 page 3', 'GET', '/v2/sessions?limit=5&cursor=' + p2.nextCursor, { headers: H });
@@ -193,27 +186,7 @@ export async function scenario(t, { sql }) {
     await t.req('v3 get after int4', 'GET', M('?after_seq=3000000000'), { headers: H });
     await t.req('v3 get before int4', 'GET', M('?before_seq=2147483648'), { headers: H });
     await t.req('v3 get other user', 'GET', M(''), { headers: H2 });
-    await t.req('v1 messages', 'GET', `/v1/sessions/${sid}/messages`, { headers: H });
-    await t.req('v1 messages 404', 'GET', `/v1/sessions/nope/messages`, { headers: H });
     await t.req('sessions after messages', 'GET', '/v1/sessions', { headers: H });
-
-    // Usage
-    const uid = (await sql(`SELECT "id" FROM "Account" ORDER BY "createdAt" LIMIT 1`)).trim();
-    await sql(`INSERT INTO "UsageReport" ("id","key","accountId","sessionId","data","createdAt","updatedAt") VALUES
-        ('cusage00000000000000000001','k1','${uid}',NULL,'{"tokens":{"total":10,"input":4,"2":1},"cost":{"total":0.1,"input":0.2}}','2025-01-02 03:04:05','2025-01-02 03:04:05'),
-        ('cusage00000000000000000002','k2','${uid}',NULL,'{"tokens":{"total":5,"x":"s"},"cost":{"total":0.2}}','2025-01-02 05:04:05','2025-01-02 05:04:05'),
-        ('cusage00000000000000000003','k3','${uid}',NULL,'{"tokens":{"total":1},"cost":{"total":0.3}}','2025-01-05 05:04:05','2025-01-05 05:04:05')`);
-    await t.req('usage', 'POST', '/v1/usage/query', { body: {}, headers: H });
-    await t.req('usage hour', 'POST', '/v1/usage/query', { body: { groupBy: 'hour' }, headers: H });
-    await t.req('usage range', 'POST', '/v1/usage/query', { body: { startTime: 1735787045, endTime: 1735800000 }, headers: H });
-    await t.req('usage bad group', 'POST', '/v1/usage/query', { body: { groupBy: 'week' }, headers: H });
-    await t.req('usage neg', 'POST', '/v1/usage/query', { body: { startTime: -1 }, headers: H });
-    await t.req('usage session 404', 'POST', '/v1/usage/query', { body: { sessionId: 'nope' }, headers: H });
-    await t.req('usage session', 'POST', '/v1/usage/query', { body: { sessionId: sid }, headers: H });
-    await t.req('usage huge time', 'POST', '/v1/usage/query', { body: { startTime: 9007199254740991 }, headers: H });
-    await sql(`INSERT INTO "UsageReport" ("id","key","accountId","sessionId","data","createdAt","updatedAt") VALUES
-        ('cusage00000000000000000004','k4','${uid}',NULL,'{"cost":{}}','2025-01-06 05:04:05','2025-01-06 05:04:05')`);
-    await t.req('usage broken data', 'POST', '/v1/usage/query', { body: {}, headers: H });
 
     await dumpDb(t, sql, 'before delete');
 
@@ -221,7 +194,7 @@ export async function scenario(t, { sql }) {
     await t.req('archive', 'POST', `/v1/sessions/${s2.session.id}/archive`, { headers: H });
     await t.req('archive 404', 'POST', `/v1/sessions/nope/archive`, { headers: H });
     await t.req('archive other user', 'POST', `/v1/sessions/${s2.session.id}/archive`, { headers: H2 });
-    await t.req('active after archive', 'GET', '/v2/sessions/active', { headers: H });
+    await t.req('list after archive', 'GET', '/v2/sessions', { headers: H });
     await t.req('delete other user', 'DELETE', `/v1/sessions/${s3.session.id}`, { headers: H2 });
     await t.req('delete', 'DELETE', `/v1/sessions/${s3.session.id}`, { headers: H });
     await t.req('delete again', 'DELETE', `/v1/sessions/${s3.session.id}`, { headers: H });

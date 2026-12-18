@@ -37,16 +37,12 @@ pub struct Config {
     pub github_client_id: Option<String>,
     pub github_client_secret: Option<String>,
     pub github_redirect_url: Option<String>,
-    /// Webhooks are active only if all of the TS `initGithub` variables are set.
-    pub github_webhook_secret: Option<String>,
-    pub elevenlabs_api_key: Option<String>,
     /// Fork-only `HAPPY_REGISTRATION=closed`: `POST /v1/auth` creates no new
     /// accounts once one exists (the first, owner account is still allowed).
     pub registration_closed: bool,
     pub dev_logging: bool,
     /// Overrides for tests: external endpoints.
     pub expo_push_url: String,
-    pub elevenlabs_api: String,
     pub github_oauth_base: String,
     pub github_api_base: String,
     pub history: crate::history::HistoryConfig,
@@ -87,9 +83,6 @@ impl Config {
             region: var("S3_REGION").unwrap_or_else(|| "us-east-1".into()),
             public_url: env::var("S3_PUBLIC_URL").unwrap_or_else(|_| "undefined".into()),
         });
-        let webhooks = ["GITHUB_APP_ID", "GITHUB_PRIVATE_KEY", "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET", "GITHUB_REDIRECT_URI", "GITHUB_WEBHOOK_SECRET"]
-            .iter()
-            .all(|k| var(k).is_some());
         let workers = var("HAPPY_WORKERS").and_then(|v| v.parse::<usize>().ok()).filter(|n| *n > 0).unwrap_or_else(available_cpus);
         let db_pool_size = var("DATABASE_POOL_SIZE")
             .and_then(|v| v.parse::<u32>().ok())
@@ -113,8 +106,6 @@ impl Config {
             github_client_id: var("GITHUB_CLIENT_ID"),
             github_client_secret: var("GITHUB_CLIENT_SECRET"),
             github_redirect_url: var("GITHUB_REDIRECT_URL"),
-            github_webhook_secret: if webhooks { var("GITHUB_WEBHOOK_SECRET") } else { None },
-            elevenlabs_api_key: var("ELEVENLABS_API_KEY"),
             registration_closed: match var("HAPPY_REGISTRATION").as_deref() {
                 None | Some("open") => false,
                 Some("closed") => true,
@@ -122,7 +113,6 @@ impl Config {
             },
             dev_logging: var("DANGEROUSLY_LOG_TO_SERVER_FOR_AI_AUTO_DEBUGGING").is_some(),
             expo_push_url: var("HAPPY_RS_EXPO_PUSH_URL").unwrap_or_else(|| "https://exp.host/--/api/v2/push/send".into()),
-            elevenlabs_api: var("HAPPY_RS_ELEVENLABS_API").unwrap_or_else(|| "https://api.elevenlabs.io/v1/convai".into()),
             github_oauth_base: var("HAPPY_RS_GITHUB_OAUTH_BASE").unwrap_or_else(|| "https://github.com".into()),
             github_api_base: var("HAPPY_RS_GITHUB_API_BASE").unwrap_or_else(|| "https://api.github.com".into()),
             history: crate::history::HistoryConfig::from_env()?,

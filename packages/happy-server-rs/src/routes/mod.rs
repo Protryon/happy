@@ -1,9 +1,6 @@
 //! HTTP routes, one module per TS route file.
 
-pub mod access_keys;
 pub mod account;
-pub mod artifacts;
-pub mod kv;
 pub mod auth;
 pub mod connect;
 pub mod machines;
@@ -12,11 +9,9 @@ pub mod projects;
 pub mod push;
 pub mod session_files;
 pub mod sessions;
-pub mod social;
 pub mod uploads;
 pub mod v3;
 pub mod version;
-pub mod voice;
 
 use crate::config::Config;
 use crate::http::Router;
@@ -28,14 +23,9 @@ pub fn register(r: &mut Router, c: &Config) {
     account::register(r);
     v3::register(r);
     machines::register(r);
-    artifacts::register(r);
-    access_keys::register(r);
-    kv::register(r);
-    social::register(r);
     projects::register(r);
     push::register(r);
     connect::register(r);
-    voice::register(r);
     session_files::register(r);
     version::register(r, c);
 }

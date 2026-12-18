@@ -165,68 +165,6 @@ impl Machine {
     }
 }
 
-pub const ARTIFACT_COLS: &str = r#""id","accountId","header","headerVersion","body","bodyVersion","dataEncryptionKey","seq","createdAt","updatedAt""#;
-
-#[derive(Clone, Debug)]
-pub struct Artifact {
-    pub id: String,
-    pub account_id: String,
-    pub header: Vec<u8>,
-    pub header_version: i32,
-    pub body: Vec<u8>,
-    pub body_version: i32,
-    pub data_encryption_key: Vec<u8>,
-    pub seq: i32,
-    pub created_at: NaiveDateTime,
-    pub updated_at: NaiveDateTime,
-}
-
-impl Artifact {
-    pub fn from_row(r: &PgRow) -> Artifact {
-        Artifact {
-            id: r.get("id"),
-            account_id: r.get("accountId"),
-            header: r.get("header"),
-            header_version: r.get("headerVersion"),
-            body: r.get("body"),
-            body_version: r.get("bodyVersion"),
-            data_encryption_key: r.get("dataEncryptionKey"),
-            seq: r.get("seq"),
-            created_at: r.get("createdAt"),
-            updated_at: r.get("updatedAt"),
-        }
-    }
-
-    /// Full artifact for HTTP (includes dataEncryptionKey).
-    pub fn http_json(&self) -> Value {
-        json!({
-            "id": self.id,
-            "header": b64_encode(&self.header),
-            "headerVersion": self.header_version,
-            "body": b64_encode(&self.body),
-            "bodyVersion": self.body_version,
-            "dataEncryptionKey": b64_encode(&self.data_encryption_key),
-            "seq": self.seq,
-            "createdAt": naive_to_ms(self.created_at),
-            "updatedAt": naive_to_ms(self.updated_at),
-        })
-    }
-
-    /// Socket artifact (no dataEncryptionKey).
-    pub fn socket_json(&self) -> Value {
-        json!({
-            "id": self.id,
-            "header": b64_encode(&self.header),
-            "headerVersion": self.header_version,
-            "body": b64_encode(&self.body),
-            "bodyVersion": self.body_version,
-            "seq": self.seq,
-            "createdAt": naive_to_ms(self.created_at),
-            "updatedAt": naive_to_ms(self.updated_at),
-        })
-    }
-}
-
 pub const PROJECT_COLS: &str = r#""id","accountId","externalId","metadata","metadataVersion","dataEncryptionKey","avatarRef","avatarPreview","avatarVersion","seq","createdAt","updatedAt""#;
 
 #[derive(Clone, Debug)]

@@ -122,7 +122,5 @@ export async function scenario(t, { sql, side }) {
     const rows = await sql(`SELECT "sessionId" = '${S}', "seq", coalesce("localId", '-'), "content"::text, "createdAt" = "updatedAt" FROM "SessionMessage" ORDER BY "sessionId" = '${S}' DESC, "seq"`);
     t.note('rows', rows.trim().split('\n'));
     t.note('seqs', (await sql(`SELECT 'session', "tag", "seq" FROM "Session" UNION ALL SELECT 'account', "publicKey", "seq" FROM "Account" ORDER BY 1, 2`)).trim().split('\n'));
-    // v1 reads newest first by (createdAt, seq): same order on both.
-    t.note('v1 order', (await t.req('v1 messages', 'GET', `/v1/sessions/${S}/messages`, { headers: H1 })).messages.map((x) => x.seq));
     for (const s of sockets) s.close();
 }

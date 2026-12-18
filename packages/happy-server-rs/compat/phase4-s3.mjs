@@ -1,6 +1,6 @@
 // S3 mode against a real MinIO (run under withminio.sh): presigned POST policies,
 // presigned GETs and the attachment 302 are used for real, so MinIO judges every
-// signature; uploads through the GitHub avatar path; cleanup on delete.
+// signature; uploads through the GitHub avatar path; cleanup on session delete.
 import { login } from './phase2.mjs';
 import { startMock } from './mock.mjs';
 import * as connect from './phase3-connect.mjs';
@@ -42,7 +42,7 @@ async function listBucket(t, side, label) {
     t.note(`bucket ${label}`, keys.sort());
 }
 
-export async function scenario(t, { side }) {
+export async function scenario(t, { side, sql }) {
     const mock = await startMock(t);
     await connect.routes(mock);
     const token = await login(t, 1);
@@ -70,30 +70,24 @@ export async function scenario(t, { side }) {
     await s3post(t, 'attachment upload over the policy limit', big, Buffer.alloc(10 * 1024 * 1024 + 1));
     await s3post(t, 'attachment upload to another key', { ...big, formFields: { ...big.formFields, key: `sessions/${sid}/attachments/other.enc` } }, 'x');
 
-    // Session avatar: presigned POST (1..), stat on activate, presigned GET.
-    const sa = await t.req('session avatar request', 'POST', `${S}/avatar/request-upload`, { headers: H, body: { size: 3 } });
-    policyNote(t, 'session avatar', sa);
-    await t.req('session avatar activate before upload', 'PATCH', `${S}/avatar`, { headers: H, body: { ref: sa.ref, preview: 'pv' } });
-    await s3post(t, 'session avatar empty upload', sa, '');
-    await s3post(t, 'session avatar upload', sa, 'abc');
-    await t.req('session avatar direct PUT', 'PUT', `${S}/avatar/${sa.ref.slice(sa.ref.lastIndexOf('/') + 1)}`, { headers: { ...H, 'content-type': 'application/octet-stream' }, raw: 'abc' });
-    await t.req('session avatar activate', 'PATCH', `${S}/avatar`, { headers: H, body: { ref: sa.ref, preview: 'pv' } });
+    // Session and project avatars (uploaded by other clients: put into the bucket
+    // and the database directly), read through presigned GETs.
+    const uid = (await sql(`SELECT "accountId" FROM "Session" WHERE "id" = '${sid}'`)).trim();
+    const avatarFile = '1a2b3c4d-0000-4000-8000-00000000000a.enc';
+    await minio().putObject(`happy-${side}`, `sessions/${sid}/avatar/${avatarFile}`, Buffer.from('abc'));
+    await sql(`UPDATE "Session" SET "avatarRef" = 'sessions/${sid}/avatar/${avatarFile}', "avatarPreview" = 'pv', "avatarVersion" = 1 WHERE "id" = '${sid}'`);
     const sd = await t.req('session avatar request download', 'POST', `${S}/avatar/request-download`, { headers: H });
     if (sd?.downloadUrl) await s3get(t, 'session avatar presigned GET', sd.downloadUrl);
-    await t.req('session avatar direct GET', 'GET', `${S}/avatar/x.enc`, { headers: H });
+    await t.req('session avatar direct GET', 'GET', `${S}/avatar/${avatarFile}`, { headers: H });
 
-    // Project avatar.
-    const p = await t.req('project create', 'POST', '/v1/projects', { headers: H, body: { externalId: 'p-s3', metadata: 'm' } });
-    const P = `/v1/projects/${p.project?.id ?? p.id}`;
-    const pa = await t.req('project avatar request', 'POST', `${P}/avatar/request-upload`, { headers: H, body: { size: 3 } });
-    policyNote(t, 'project avatar', pa);
-    await t.req('project avatar activate before upload', 'PATCH', `${P}/avatar`, { headers: H, body: { ref: pa.ref, preview: 'pv' } });
-    await s3post(t, 'project avatar upload', pa, 'png');
-    await t.req('project avatar activate', 'PATCH', `${P}/avatar`, { headers: H, body: { ref: pa.ref, preview: 'pv' } });
+    const pid = 'cprojs3000000000000000001';
+    await minio().putObject(`happy-${side}`, `projects/${pid}/avatar/${avatarFile}`, Buffer.from('png'));
+    await sql(`INSERT INTO "Project" ("id","accountId","externalId","metadata","metadataVersion","avatarRef","avatarPreview","avatarVersion","seq","createdAt","updatedAt")
+        VALUES ('${pid}','${uid}','p-s3','m',1,'projects/${pid}/avatar/${avatarFile}','pv',1,1,now(),now())`);
+    const P = `/v1/projects/${pid}`;
     const pd = await t.req('project avatar request download', 'POST', `${P}/avatar/request-download`, { headers: H });
     if (pd?.downloadUrl) await s3get(t, 'project avatar presigned GET', pd.downloadUrl);
-    await t.req('project avatar direct PUT', 'PUT', `${P}/avatar/x.enc`, { headers: { ...H, 'content-type': 'application/octet-stream' }, raw: 'x' });
-    await t.req('project avatar direct GET', 'GET', `${P}/avatar/x.enc`, { headers: H });
+    await t.req('project avatar direct GET', 'GET', `${P}/avatar/${avatarFile}`, { headers: H });
     await t.req('files route in S3 mode', 'GET', '/files/public/x.png');
 
     // GitHub avatar: putObject, then the public URL read anonymously.
@@ -108,7 +102,6 @@ export async function scenario(t, { side }) {
 
     await listBucket(t, side, 'before deletes');
     await t.req('session delete', 'DELETE', S, { headers: H });
-    await t.req('project delete', 'DELETE', P, { headers: H });
     await new Promise((r) => setTimeout(r, 1000)); // cleanup runs after the response
     await listBucket(t, side, 'after deletes');
     await mock.close();

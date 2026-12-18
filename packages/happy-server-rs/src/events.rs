@@ -349,54 +349,6 @@ pub fn update_machine_update(machine_id: &str, seq: i32, metadata: Option<Value>
     update(seq, Value::Object(b))
 }
 
-pub fn new_artifact_update(a: &crate::models::Artifact, seq: i32) -> Value {
-    update(
-        seq,
-        json!({
-            "t": "new-artifact",
-            "artifactId": a.id,
-            "seq": a.seq,
-            "header": b64_encode(&a.header),
-            "headerVersion": a.header_version,
-            "body": b64_encode(&a.body),
-            "bodyVersion": a.body_version,
-            "dataEncryptionKey": b64_encode(&a.data_encryption_key),
-            "createdAt": naive_to_ms(a.created_at),
-            "updatedAt": naive_to_ms(a.updated_at),
-        }),
-    )
-}
-
-pub fn update_artifact_update(id: &str, seq: i32, header: Option<Value>, body: Option<Value>) -> Value {
-    let mut b = Map::new();
-    b.insert("t".into(), json!("update-artifact"));
-    b.insert("artifactId".into(), json!(id));
-    if let Some(h) = header {
-        b.insert("header".into(), h);
-    }
-    if let Some(x) = body {
-        b.insert("body".into(), x);
-    }
-    update(seq, Value::Object(b))
-}
-
-pub fn new_feed_post_update(item: &Value, seq: i32) -> Value {
-    update(
-        seq,
-        json!({
-            "t": "new-feed-post",
-            "id": item["id"],
-            "body": item["body"],
-            "cursor": item["cursor"],
-            "createdAt": item["createdAt"],
-        }),
-    )
-}
-
-pub fn kv_batch_update(changes: Vec<Value>, seq: i32) -> Value {
-    update(seq, json!({ "t": "kv-batch-update", "changes": changes }))
-}
-
 /// `activeAt` is a JS number (heartbeat times may be fractional).
 pub fn session_activity(id: &str, active: bool, active_at: f64, thinking: bool) -> Value {
     json!({ "type": "activity", "id": id, "active": active, "activeAt": js::num(active_at), "thinking": thinking })

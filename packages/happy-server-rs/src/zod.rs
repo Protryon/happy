@@ -11,7 +11,6 @@ pub enum StrCheck {
     Min(usize),
     Max(usize),
     Regex(Regex, String),
-    Uuid,
 }
 
 #[derive(Clone)]
@@ -21,7 +20,7 @@ pub enum S {
     Bool,
     Lit(Value),
     Enum(Vec<&'static str>),
-    Obj { fields: Vec<(&'static str, S)>, strict: bool },
+    Obj { fields: Vec<(&'static str, S)> },
     Arr { item: Box<S>, min: Option<usize>, max: Option<usize> },
     Opt(Box<S>),
     Nullable(Box<S>),
@@ -67,7 +66,7 @@ pub fn enumeration(v: &[&'static str]) -> S {
     S::Enum(v.to_vec())
 }
 pub fn object(fields: Vec<(&'static str, S)>) -> S {
-    S::Obj { fields, strict: false }
+    S::Obj { fields }
 }
 pub fn array(item: S) -> S {
     S::Arr { item: Box::new(item), min: None, max: None }
@@ -138,15 +137,6 @@ impl S {
             other => other,
         }
     }
-    pub fn uuid(self) -> S {
-        match self {
-            S::Str(mut c) => {
-                c.push(StrCheck::Uuid);
-                S::Str(c)
-            }
-            other => other,
-        }
-    }
     pub fn optional(self) -> S {
         S::Opt(Box::new(self))
     }
@@ -158,12 +148,6 @@ impl S {
     }
     pub fn default(self, v: Value) -> S {
         S::Default(Box::new(self), v)
-    }
-    pub fn strict(self) -> S {
-        match self {
-            S::Obj { fields, .. } => S::Obj { fields, strict: true },
-            other => other,
-        }
     }
     pub fn refine(self, f: fn(&Value) -> bool, msg: &'static str) -> S {
         S::Refine(Box::new(self), f, msg)
@@ -269,7 +253,6 @@ fn run(s: &S, v: Option<&Value>, path: &mut Vec<String>, issues: &mut Vec<Issue>
                     StrCheck::Regex(re, src) if !re.is_match(st) => {
                         push(issues, path, format!("Invalid string: must match pattern {}", src), false)
                     }
-                    StrCheck::Uuid if !is_zod_uuid(st) => push(issues, path, "Invalid UUID".to_string(), false),
                     _ => {}
                 }
             }
@@ -382,7 +365,7 @@ fn run(s: &S, v: Option<&Value>, path: &mut Vec<String>, issues: &mut Vec<Issue>
             }
             Some(Value::Array(out))
         }
-        S::Obj { fields, strict } => {
+        S::Obj { fields } => {
             let m = match v {
                 Some(Value::Object(m)) => m,
                 _ => {
@@ -397,14 +380,6 @@ fn run(s: &S, v: Option<&Value>, path: &mut Vec<String>, issues: &mut Vec<Issue>
                 path.pop();
                 if let Some(r) = r {
                     out.insert(k.to_string(), r);
-                }
-            }
-            if *strict {
-                let extra: Vec<&String> = m.keys().filter(|k| !fields.iter().any(|(f, _)| f == k)).collect();
-                if !extra.is_empty() {
-                    let list = extra.iter().map(|k| format!("\"{}\"", k)).collect::<Vec<_>>().join(", ");
-                    let word = if extra.len() == 1 { "key" } else { "keys" };
-                    push(issues, path, format!("Unrecognized {}: {}", word, list), false);
                 }
             }
             Some(Value::Object(out))
@@ -434,15 +409,6 @@ fn run(s: &S, v: Option<&Value>, path: &mut Vec<String>, issues: &mut Vec<Issue>
             r
         }
     }
-}
-
-pub fn is_zod_uuid(s: &str) -> bool {
-    use std::sync::OnceLock;
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        Regex::new(r"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$").unwrap()
-    })
-    .is_match(s)
 }
 
 /// fastify-type-provider-zod + Fastify's default schemaErrorFormatter.
@@ -480,8 +446,6 @@ mod tests {
             msgs(&q, json!({"limit":"0","after_seq":"1","before_seq":"2"})),
             vec!["limit|Too small: expected number to be >=1", "|mx"]
         );
-        let o = object(vec![("p", string())]).strict();
-        assert_eq!(msgs(&o, json!({"p":"a","x":1,"y":2})), vec!["|Unrecognized keys: \"x\", \"y\""]);
         assert_eq!(msgs(&number().int(), json!(1152921504606846976.0)), vec!["|Too big: expected int to be <=9007199254740991"]);
         assert_eq!(msgs(&enumeration(&["openai", "anthropic"]), json!("x")), vec!["|Invalid option: expected one of \"openai\"|\"anthropic\""]);
         let m = object(vec![("m", array(object(vec![("content", string()), ("localId", string().min(1.0))])).min(1.0))]);

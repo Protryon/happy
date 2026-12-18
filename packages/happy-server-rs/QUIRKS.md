@@ -3,6 +3,9 @@
 Every item here is odd behavior of `packages/happy-server` that the Rust server
 reproduces. Do not fix them without changing both servers.
 
+Items whose routes were removed from the Rust server (no caller left in the Android
+app or the CLI, see COMPAT.md "Removed") keep their numbers as one-line stubs.
+
 ## HTTP layer
 
 1. **Validation runs before authentication.** Fastify validates params → body →
@@ -19,11 +22,11 @@ reproduces. Do not fix them without changing both servers.
    types are 415 `{"error":"FastifyError","message":"Unsupported Media Type: <type>"}`.
 5. **No 405.** An unknown method on a known path is the generic 404
    `{"error":"Not found","path":"<url with query>","method":"<METHOD>"}`.
-6. Uncaught handler errors (bad base64 in `/v1/auth`, unknown feed cursor,
+6. Uncaught handler errors (bad base64 in `/v1/auth`,
    `DELETE /v1/connect/:vendor` with nothing to delete) are 500
    `{"error":"Internal Server Error","message":"An unexpected error occurred","statusCode":500}`.
 7. Routes with a zod response schema strip unknown keys and emit keys in schema
-   order (`/v1/feed` hides `userId`, `counter`, `updatedAt`).
+   order (`GET /v1/account/settings`, the attachment and push-token routes).
 8. `/v1/updates` without a trailing slash is not Engine.IO; it falls through to the
    Fastify 404 handler.
 9. **Bad URLs bypass every hook.** A path that `decodeURI` rejects (`%zz`, a
@@ -33,7 +36,7 @@ reproduces. Do not fix them without changing both servers.
     with `content-type: application/json` (no charset) and **no CORS header**.
 10. **Route params follow find-my-way.** A param longer than 100 UTF-16 units makes
     the whole lookup miss (generic 404 even though the route exists); an empty
-    param matches (`GET /v1/sessions//messages` → "Session not found",
+    param matches (`GET /v3/sessions//messages` → "Session not found",
     `DELETE /v1/sessions/` reaches the handler with `sessionId = ""`). Escapes are
     decoded with `decodeURI` and then only the reserved characters (`%2F` → `/`,
     `%25` → `%`, …) inside params.
@@ -67,11 +70,7 @@ reproduces. Do not fix them without changing both servers.
     filter"; a `changedSince` beyond the JS date range (±8.64e15 ms) is a 500.
 20. Prisma validates `Int` filters as INT4: `GET /v3/.../messages?after_seq=3000000000`
     passes zod (safe integer) and then fails in Prisma → 500.
-21. `POST /v1/usage/query` buckets by the **server's local time zone** (`new Date(y, m, d, h)`),
-    sums with `(acc || 0) + v` (floating point, `0.30000000000000004`), and fails the
-    whole query with 500 `{"error":"Failed to query usage reports"}` as soon as one
-    report's `data.tokens` or `data.cost` is missing or null. `startTime=0` or a
-    missing `groupBy` falls back through `||`.
+21. *(Removed: `POST /v1/usage/query`.)*
 22. `POST /v1/auth/request`: a pending request is never updated; the
     `supportsV2` of the first request wins.
 23. Base64 decoding uses two different decoders: `privacy-kit` (`@stablelib/base64`,
@@ -123,29 +122,13 @@ reproduces. Do not fix them without changing both servers.
 
 ## Phase 3 routes
 
-36. **Prisma `startsWith` does not escape wildcards.** `GET /v1/kv?prefix=` is
-    `LIKE prefix || '%'` and `GET /v1/user/search?query=` is `ILIKE query || '%'`:
-    `%` and `_` in the input match anything (`query=%` lists every user with a
-    username). An empty KV prefix is no filter.
-37. **KV base64 depends on the path.** A new key (`version: -1`) is decoded with
-    Node's lenient `Buffer.from(…, 'base64')`; an update uses privacy-kit's decoder,
-    which throws on short or malformed input (→ 500 `Failed to mutate values`). An
-    empty-string value is stored as `null` (deleted) in both paths. `version` is any
-    JS number, so `0.5` or `1e300` simply mismatches (409). Two creates of the same
-    key in one batch pass the pre-check and fail on the unique index (500).
-38. **Feed cursors use `parseInt`.** `0-%203x` reads as 3, `0--5` as -5; `0-`,
-    `0-abc` and values outside the int64 range make Prisma throw (500); anything
-    not starting with `0-` is `Invalid cursor format` (500). `before` wins over
-    `after`. A stored feed body that fails the response schema is a 500.
-39. The `new-feed-post` update carries the body Prisma read back from jsonb
-    (`{"uid":…,"kind":…}`), while `GET /v1/feed` re-serializes it through the zod
-    schema (`{"kind":…,"uid":…}`).
-40. Friend requests notify the receiver at most once per 24 h per direction
-    (`lastNotifiedAt`), never for a `rejected` relationship; adding yourself or an
-    unknown user answers 200 `{"user":null}`, not 404. `GET /v1/friends` has no
-    `ORDER BY` (table order).
+36. *(Removed: `GET /v1/kv?prefix=` and `GET /v1/user/search` wildcards.)*
+37. *(Removed: KV base64 and version handling.)*
+38. *(Removed: feed cursors.)*
+39. *(Removed: the `new-feed-post` update.)*
+40. *(Removed: friend request notifications.)*
 41. `POST /v1/machines` answers without `seq` (both "found" and "created"), the GET
-    routes include it; it emits `new-machine` to user-scoped clients and
+    route includes it; it emits `new-machine` to user-scoped clients and
     `update-machine` to the machine and user-scoped clients, each with its own seq.
     `DELETE /v1/machines/:id` emits `delete-machine` after commit, not awaited.
 42. **Push tokens are never pruned.** A `DeviceNotRegistered` ticket "deletes" its
@@ -171,22 +154,15 @@ reproduces. Do not fix them without changing both servers.
     file and its `UploadedFile` row. Uploads are reused by source URL across
     accounts. Connecting a GitHub id another account holds disconnects that account
     first. The authorize URL always points at github.com.
-45. **GitHub webhooks.** `500 "Server configuration error"` unless the body went
-    through the JSON parser and is non-empty (no body, `text/plain`, empty JSON);
-    `500 "Webhooks not configured"` unless all six `GITHUB_*` variables are set.
-    A bad signature, a whitespace-only body, a falsy or primitive payload, an empty
-    event name, or a hook that throws (`push` without `repository`/`pusher`,
-    `star.created` without `sender`, a logged field that is an object with a
-    `toString` key, …) is `500 "Internal server error"`. Hooks only log.
+45. *(Removed: GitHub webhooks.)*
 46. **Vendor tokens.** Deleting a token that does not exist is a Prisma P2025, so a
-    generic 500. `GET /v1/connect/tokens` has no `ORDER BY`.
-47. **Voice.** `agentId` goes into the token URL unencoded (`#` cuts it, `&` adds
-    parameters). `conversationLimit` is always 100. Any usage problem (non-2xx, bad
-    JSON, non-array `conversations`, non-boolean `has_more`, a `null` conversation,
-    a duration that is not a finite non-negative number, a missing or repeated
-    cursor, the 15 s deadline) is `500 "Failed to get voice usage"`. Token problems
-    are `"Failed to get voice credentials"`, except a `video.room` without a `conv_…`
-    id: `"Failed to get conversation ID"`.
+    generic 500.
+47. *(Removed: voice routes.)*
+48. **Session avatar blob missing.** `GET /v1/sessions/:id/avatar/:file` for the
+    session's current avatar whose file is gone (local storage) is a generic 500 that
+    keeps `cache-control: private, no-store`, not the handler's 404: the headers and
+    the `application/octet-stream` type are set before the read fails, and the
+    `catch` block's JSON object cannot be sent with that type.
 
 (Continued as more are found.)
 
@@ -245,14 +221,14 @@ Differences accepted on purpose. Everything else is a bug.
 14. **Ack order across events.** Handlers that the TS server runs concurrently (not
     behind a per-socket lock) are spawned as tasks, so acks of *different* events sent
     together may come back in another order. Events behind the per-socket FIFO
-    (`message`, `usage-report`, `session-subscribe`/`-unsubscribe`) keep their order.
+    (`message`, `usage-report`) keep their order.
 15. **Avatar thumbhash after a resize.** The thumbhash encoder is the TS one (in
     doubles) and matches exactly when no resize is needed (≤100 px square). Other
     sizes are resized with the `image` crate's Lanczos3 rather than libvips (which
     shrinks, then reduces, in premultiplied alpha), so the low bits of the hash can
     differ. The placeholder looks the same.
 16. **`avatar_url` schemes.** Only `http:` and `https:` are fetched; Node's `fetch`
-    also reads `data:` URLs.
+    also reads `data:` URLs (GitHub connect avatars).
 17. **Remote debug log file.** With `DANGEROUSLY_LOG_TO_SERVER_FOR_AI_AUTO_DEBUGGING`
     the route's answers match, and posted lines go to `.logs/MM-DD-HH-MM-SS.log` in
     pino's JSON layout. The TS server also copies its own log output into that file

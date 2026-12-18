@@ -24,8 +24,6 @@ pub fn register(r: &mut Router) {
 
     r.get("/v1/machines").auth().handle(h!(list));
 
-    r.get("/v1/machines/:id").auth().params(object(vec![("id", string())])).handle(h!(get));
-
     r.delete("/v1/machines/:id").auth().params(object(vec![("id", string())])).handle(h!(delete));
 }
 
@@ -83,13 +81,6 @@ async fn list(app: Arc<App>, req: Req) -> HResult {
         .fetch_all(&app.pool)
         .await?;
     Reply::json(json!(rows.iter().map(|r| Machine::from_row(r).json(true)).collect::<Vec<_>>()))
-}
-
-async fn get(app: Arc<App>, req: Req) -> HResult {
-    match find_machine(&app, &req.user_id, &req.param("id")).await? {
-        Some(m) => Reply::json(json!({ "machine": m.json(true) })),
-        None => Reply::error(404, "Machine not found"),
-    }
 }
 
 async fn delete(app: Arc<App>, req: Req) -> HResult {

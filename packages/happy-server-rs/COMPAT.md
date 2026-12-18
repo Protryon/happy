@@ -1,8 +1,11 @@
 # happy-server-rs compatibility checklist
 
-The complete surface of `packages/happy-server` (TypeScript) that the Rust server
-must reproduce. A box is ticked when the Rust implementation exists **and** the
-differential harness (`compat/`) compares it against the TS server.
+The surface of `packages/happy-server` (TypeScript) that the Rust server
+reproduces. A box is ticked when the Rust implementation exists **and** the
+differential harness (`compat/`) compares it against the TS server. Routes and
+events that neither the Android app (`packages/happy-android`) nor the CLI
+(`packages/happy-cli`) calls are not served (see "Removed" below); the TS server
+still has them.
 
 Persistence is unchanged: the Rust server reads and writes the TS server's Prisma
 schema as is (no extra tables, no migrations of its own), so both servers can be
@@ -29,7 +32,7 @@ validation (params → body → querystring, before auth), `R` = zod response sc
       `undefined` (DELETE/GET); invalid JSON → 400 `SyntaxError` with the V8 message
 - [x] `text/plain` body → string; `application/octet-stream` → raw bytes;
       other types → 415 `FastifyError` `Unsupported Media Type: <type>`
-- [x] Body limit 100 MB (10 MB on session avatar PUT) → 413 `FastifyError`
+- [x] Body limit 100 MB → 413 `FastifyError`
 - [x] Query parsing like `fast-querystring` (repeated keys → array, `+` → space)
 - [x] `z.coerce.number()` uses JS `Number()` semantics on strings
 - [x] Automatic `HEAD` for every `GET` route
@@ -58,24 +61,17 @@ validation (params → body → querystring, before auth), `R` = zod response sc
 - [x] `GET /v1/account/profile` A
 - [x] `GET /v1/account/settings` A R
 - [x] `POST /v1/account/settings` A S R — version CAS, `update-account` to user-scoped
-- [x] `POST /v1/usage/query` A S — local-time hour/day bucketing
 
 ### Sessions (`sessionRoutes.ts`, `v3SessionRoutes.ts`)
 - [x] `GET /v1/sessions` A — 150 by `updatedAt desc`, `lastMessage: null`
-- [x] `GET /v2/sessions/active` A S
 - [x] `GET /v2/sessions` A S — `cursor_v1_<id>` paging by `id desc`, `changedSince`
 - [x] `POST /v1/sessions` A S — create-or-load by tag, project link, `new-session` / `update-session`
-- [x] `GET /v1/sessions/:sessionId/messages` A S — 150 by `createdAt desc, seq desc`
 - [x] `POST /v1/sessions/:sessionId/archive` A S
 - [x] `DELETE /v1/sessions/:sessionId` A S — cascade + `delete-session` + blob cleanup
 - [x] `GET /v3/sessions/:sessionId/messages` A S — `after_seq`/`before_seq`/`limit`/`hasMore`
 - [x] `POST /v3/sessions/:sessionId/messages` A S — localId dedup, batch seq, `new-message`; group commit with socket messages (QUIRKS deviation 9)
 
-### Session avatars (`sessionAvatarRoutes.ts`)
-- [x] `POST /v1/sessions/:sessionId/avatar/request-upload` A S — 60/min/account limiter
-- [x] `PUT /v1/sessions/:sessionId/avatar/:avatarFile` A S — local only, immutable (`wx`), 409 on differing bytes
-- [x] `PATCH /v1/sessions/:sessionId/avatar` A S — serializable tx, `update-session` with `avatar`/`avatarVersion`
-- [x] `DELETE /v1/sessions/:sessionId/avatar` A S
+### Session avatars (`sessionAvatarRoutes.ts`, read side)
 - [x] `POST /v1/sessions/:sessionId/avatar/request-download` A S
 - [x] `GET /v1/sessions/:sessionId/avatar/:avatarFile` A S — local only, `cache-control: private, no-store`
 
@@ -94,61 +90,20 @@ validation (params → body → querystring, before auth), `R` = zod response sc
 ### Connect (`connectRoutes.ts`)
 - [x] `GET /v1/connect/github/params` A R — ephemeral state token (5 min)
 - [x] `GET /v1/connect/github/callback` S — OAuth exchange, avatar upload + thumbhash, redirects
-- [x] `POST /v1/connect/github/webhook` S R — HMAC verification (`@octokit/webhooks` semantics)
 - [x] `DELETE /v1/connect/github` A R
 - [x] `POST /v1/connect/:vendor/register` A S — KeyTree AES-GCM encrypted token
 - [x] `GET /v1/connect/:vendor/token` A S R
 - [x] `DELETE /v1/connect/:vendor` A S R — 500 when missing (Prisma `delete` throws)
-- [x] `GET /v1/connect/tokens` A R
 
 ### Machines (`machinesRoutes.ts`)
 - [x] `POST /v1/machines` A S — create-or-load, 409 `machine_id_taken`, `new-machine` + `update-machine`
 - [x] `GET /v1/machines` A — bare array
-- [x] `GET /v1/machines/:id` A S
 - [x] `DELETE /v1/machines/:id` A S — deletes access keys, `delete-machine`
 
-### Artifacts (`artifactsRoutes.ts`)
-- [x] `GET /v1/artifacts` A R
-- [x] `GET /v1/artifacts/:id` A S R
-- [x] `POST /v1/artifacts` A S R
-- [x] `POST /v1/artifacts/:id` A S R
-- [x] `DELETE /v1/artifacts/:id` A S R
-
-### Access keys (`accessKeysRoutes.ts`)
-- [x] `GET /v1/access-keys/:sessionId/:machineId` A S R
-- [x] `POST /v1/access-keys/:sessionId/:machineId` A S R
-- [x] `PUT /v1/access-keys/:sessionId/:machineId` A S R
-
 ### Projects (`projectRoutes.ts`)
-- [x] `POST /v1/projects` A S — create-or-load by `externalId`
-- [x] `GET /v1/projects` A S — `ids`, `changedSince`
-- [x] `GET /v1/projects/:projectId` A S
-- [x] `PATCH /v1/projects/:projectId` A S — strict body, 409 on version mismatch
-- [x] `PATCH /v1/projects/:projectId/avatar` A S
-- [x] `DELETE /v1/projects/:projectId/avatar` A S
-- [x] `DELETE /v1/projects/:projectId` A S — unlinks sessions (`update-session` with `projectId: null`), `delete-project`
-- [x] `POST /v1/projects/:projectId/avatar/request-upload` A S — limiter (checked before ownership)
-- [x] `PUT /v1/projects/:projectId/avatar/:avatarFile` A S
+- [x] `GET /v1/projects` A S — `ids`, `changedSince` (projects are created by other clients)
 - [x] `POST /v1/projects/:projectId/avatar/request-download` A S
 - [x] `GET /v1/projects/:projectId/avatar/:avatarFile` A S
-
-### KV (`kvRoutes.ts`)
-- [x] `GET /v1/kv/:key` A S R
-- [x] `GET /v1/kv` A S R
-- [x] `POST /v1/kv/bulk` A S R
-- [x] `POST /v1/kv` A S R — serializable all-or-nothing, `kv-batch-update`
-
-### Feed / social (`feedRoutes.ts`, `userRoutes.ts`)
-- [x] `GET /v1/feed` A S R — `0-<counter>` cursors; bad cursor → 500
-- [x] `GET /v1/user/:id` A S R
-- [x] `GET /v1/user/search` A S R — `ILIKE prefix%`, 10 results
-- [x] `POST /v1/friends/add` A S R — relationship state machine + feed notifications (24 h cooldown)
-- [x] `POST /v1/friends/remove` A S R
-- [x] `GET /v1/friends` A R
-
-### Voice (`voiceRoutes.ts`)
-- [x] `POST /v1/voice/conversations` A S R — ElevenLabs usage paging, 7200 s cap, token + conversation id
-- [x] `GET /v1/voice/usage` A R
 
 ### Version / dev
 - [x] `POST /v1/version` S R — node-semver `>=1.4.1` for ios/android
@@ -191,18 +146,13 @@ frame header bits, the 15 s heartbeat, a refused handshake, and close by frame, 
 - [x] `session-alive` (activity cache, 30 s threshold, 5 s batched flush, stop suppression)
 - [x] `message` (per-socket FIFO lock; seq allocated even for duplicates; skip sender). Written through the session's group-commit writer, shared with v3 sends (QUIRKS deviation 9, `compat/phase4-batch`)
 - [x] `session-end`
-- [x] `session-subscribe` / `session-unsubscribe` (ack; machine-scoped only; shared FIFO lock)
 - [x] `machine-alive`, `machine-update-metadata` (ack), `machine-update-state` (ack)
 - [x] `usage-report` (ack; per-socket FIFO lock)
-- [x] `artifact-read`, `artifact-update`, `artifact-create`, `artifact-delete` (ack)
-- [x] `access-key-get` (ack)
 
 ### Server → client
 - [x] `update` payload `{id, seq, body:{t,...}, createdAt}` from ported code: `new-message`, `new-session`,
-      `update-session`, `delete-session`, `update-account`, `update-machine`, `new-artifact`,
-      `update-artifact`, `delete-artifact`
-- [x] the same from Phase 3 routes: `new-machine`, `delete-machine`, HTTP artifact routes, `new-feed-post`,
-      `kv-batch-update`, `new-project`, `update-project`, `delete-project`
+      `update-session`, `delete-session`, `update-account`, `update-machine`
+- [x] the same from Phase 3 routes: `new-machine`, `delete-machine`
 - [x] `ephemeral`: `activity`, `machine-activity`, `usage`, `session-event`
 - [x] `rpc-request` (with ack), `rpc-registered`, `rpc-unregistered`, `rpc-error`
 - [x] Recipient filters: all-user, user-scoped-only, all-interested-in-session, machine-scoped-only; skip-sender
@@ -234,8 +184,8 @@ frame header bits, the 15 s heartbeat, a refused handshake, and close by frame, 
 | `REDIS_URL` | adapter (multi-replica) | ignored (single process by design) |
 | `DB_PROVIDER`, `PGLITE_DIR` | PGlite standalone | not ported: backend-only (external Postgres only) |
 | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_REDIRECT_URL` | OAuth | [x] |
-| `GITHUB_APP_ID`, `GITHUB_PRIVATE_KEY`, `GITHUB_REDIRECT_URI`, `GITHUB_WEBHOOK_SECRET` | webhooks enabled iff all set | [x] |
-| `ELEVENLABS_API_KEY` | voice | [x] |
+| `GITHUB_APP_ID`, `GITHUB_PRIVATE_KEY`, `GITHUB_REDIRECT_URI`, `GITHUB_WEBHOOK_SECRET` | webhooks enabled iff all set | ignored (webhook route removed) |
+| `ELEVENLABS_API_KEY` | voice | ignored (voice routes removed) |
 | `DANGEROUSLY_LOG_TO_SERVER_FOR_AI_AUTO_DEBUGGING` | dev log route + `.logs/` file | [x] |
 | `HAPPY_STATIC_DIR`, `HAPPY_INJECT_HTML_CONFIG` | self-host webapp | not ported: backend-only |
 | new: `HAPPY_WORKERS` | — | [x] tokio worker threads (default: allowed CPUs, cgroup `cpu.max` aware). Past ~8 workers RPC round trips get slower (tokio parks and wakes idle workers on every hop: 8–9 context switches per call at 16–48 workers vs 0.07 at 4); cap it on big hosts |
@@ -252,7 +202,25 @@ frame header bits, the 15 s heartbeat, a refused handshake, and close by frame, 
 | new: `HISTORY_VERIFY_INTERVAL`, `HISTORY_VERIFY_SAMPLE` | — | sampled re-check of verified and offloaded pages (20 every `10m`) |
 | new: `HISTORY_CACHE_BYTES` | — | decoded pages kept for reads (64 MiB) |
 | new: `HAPPY_RS_OFFLOAD_CRASH` | — | with `HAPPY_RS_TEST_HOOKS=1`: exit (code 86) at `after_pending`, `after_put`, `before_verified`, `after_verify`, `retain_in_tx`, `retain_after_commit` or `rehydrate_in_tx`, for `compat/history-stress.sh`. The hooks also add `GET /__test/history/hold` (stop deleting, put the rows back) |
-| new: `HAPPY_RS_EXPO_PUSH_URL`, `HAPPY_RS_ELEVENLABS_API`, `HAPPY_RS_GITHUB_OAUTH_BASE`, `HAPPY_RS_GITHUB_API_BASE` | — | [x] third-party endpoints, for tests (the TS server gets the same through `compat/fetch-mock.mjs`) |
+| new: `HAPPY_RS_EXPO_PUSH_URL`, `HAPPY_RS_GITHUB_OAUTH_BASE`, `HAPPY_RS_GITHUB_API_BASE` | — | [x] third-party endpoints, for tests (the TS server gets the same through `compat/fetch-mock.mjs`) |
+
+## Removed (no Android or CLI caller)
+
+Served by the TS server, not by the Rust server: a request answers the generic 404
+(an event is ignored). The iOS app still calls `POST /v1/usage/query`.
+
+- HTTP: `POST /v1/usage/query`; `GET /v2/sessions/active`; `GET /v1/sessions/:id/messages`
+  (v1; clients read v3); session avatar writes (`POST …/avatar/request-upload`,
+  `PUT …/avatar/:file`, `PATCH`/`DELETE /v1/sessions/:id/avatar`); `GET /v1/machines/:id`;
+  every artifact route (`/v1/artifacts*`); access keys (`/v1/access-keys/*`); project
+  writes and single reads (`POST /v1/projects`, `GET`/`PATCH`/`DELETE /v1/projects/:id`,
+  `PATCH`/`DELETE …/avatar`, `POST …/avatar/request-upload`, `PUT …/avatar/:file`);
+  KV (`/v1/kv*`); feed, users and friends (`/v1/feed`, `/v1/user/*`, `/v1/friends*`);
+  voice (`/v1/voice/*`); `POST /v1/connect/github/webhook`; `GET /v1/connect/tokens`
+- Socket events: `session-subscribe`, `session-unsubscribe`, `artifact-read`,
+  `artifact-update`, `artifact-create`, `artifact-delete`, `access-key-get`
+
+The tables behind them stay (the schema is the TS server's).
 
 ## Dead code in the TS server (not ported)
 `buildRelationshipUpdatedEvent`, `buildMachineStatusEphemeral`, `usernameUpdate`,

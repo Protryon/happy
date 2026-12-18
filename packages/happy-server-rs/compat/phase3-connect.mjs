@@ -1,13 +1,11 @@
-// connectRoutes (GitHub OAuth, webhooks, vendor tokens) and voiceRoutes against
-// the third-party mock. Run from phase3 with phase3.env.
-import crypto from 'node:crypto';
+// connectRoutes (GitHub OAuth, vendor tokens) against the third-party mock.
+// Run from phase3 with phase3.env.
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
 const require = createRequire(fileURLToPath(new URL('../../happy-server/package.json', import.meta.url)));
 const sharp = require('sharp');
 const MOCK = process.env.COMPAT_MOCK || 'http://127.0.0.1:3299';
-const WEBHOOK_SECRET = 'compat-webhook-secret';
 
 async function image(w, h, { alpha = false, format = 'png' } = {}) {
     const px = Buffer.alloc(w * h * 4);
@@ -66,17 +64,7 @@ export async function routes(mock) {
         if (users[key]) return { json: users[key] };
         return { status: 401, json: { message: 'Requires authentication' } };
     });
-
-    mock.voice = { pages: {}, token: { status: 200, json: {} } };
-    mock.route('/api.elevenlabs.io/v1/convai/conversations', ({ url }) => {
-        const page = mock.voice.pages[url.searchParams.get('cursor') || ''];
-        return page || { status: 500, json: { detail: 'no page' } };
-    });
-    mock.route('/api.elevenlabs.io/v1/convai/conversation/token', () => mock.voice.token);
 }
-
-const sign = (body) => 'sha256=' + crypto.createHmac('sha256', WEBHOOK_SECRET).update(body).digest('hex');
-const jwt = (payload) => `eyJhbGciOiJIUzI1NiJ9.${Buffer.from(typeof payload === 'string' ? payload : JSON.stringify(payload)).toString('base64url')}.c2ln`;
 
 export async function github(t, sql, H, H2, H3, other, r) {
     const stateFor = async (H, label = 'github params') => {
@@ -123,61 +111,11 @@ export async function github(t, sql, H, H2, H3, other, r) {
     await t.req('profile after disconnect', 'GET', '/v1/account/profile', { headers: H2 });
 }
 
-export async function webhooks(t) {
-    const W = '/v1/connect/github/webhook';
-    const hook = (name, event, body, { sig, type = 'application/json' } = {}) => t.req(name, 'POST', W, {
-        raw: body,
-        headers: { ...(type ? { 'content-type': type } : {}), 'x-hub-signature-256': sig ?? sign(body ?? ''), 'x-github-event': event, 'x-github-delivery': 'delivery-1' },
-    });
-    const full = { action: 'opened', repository: { full_name: 'o/r' }, pusher: { name: 'p' }, sender: { login: 's' }, pull_request: { number: 1, title: 't' }, issue: { number: 2, title: 'i' } };
-
-    await t.req('webhook missing headers', 'POST', W, { body: {} });
-    await t.req('webhook missing event', 'POST', W, { body: {}, headers: { 'x-hub-signature-256': 'x' } });
-    await hook('webhook no body', 'ping', undefined, { type: null });
-    await hook('webhook text body', 'ping', 'hello', { type: 'text/plain' });
-    await hook('webhook empty json', 'ping', '', {});
-    await hook('webhook whitespace json', 'ping', '  ', {});
-    await hook('webhook invalid json', 'ping', '{x', {});
-    await hook('webhook bad signature', 'ping', '{"zen":"x"}', { sig: 'sha256=00' });
-    await hook('webhook uppercase signature', 'ping', '{"zen":"x"}', { sig: sign('{"zen":"x"}').toUpperCase() });
-    await hook('webhook empty signature', 'ping', '{"zen":"x"}', { sig: '' });
-    await hook('webhook ping', 'ping', '{"zen":"x", "hook_id": 1}');
-    await hook('webhook charset', 'ping', '{"zen":"é"}', { type: 'application/json; charset=utf-8' });
-    await hook('webhook empty event', '', '{"zen":"x"}');
-    for (const [name, event, payload] of [
-        ['push full', 'push', full],
-        ['push empty', 'push', {}],
-        ['push null pusher', 'push', { ...full, pusher: null }],
-        ['push string repository', 'push', { ...full, repository: 'r' }],
-        ['pull_request full', 'pull_request', full],
-        ['pull_request no pr', 'pull_request', { ...full, pull_request: undefined }],
-        ['issues toString title', 'issues', { ...full, issue: { number: 1, title: { toString: 1 } } }],
-        ['issues array title', 'issues', { ...full, issue: { number: [1, null, [2]], title: ['a', { b: 1 }] } }],
-        ['star created', 'star', { action: 'created', repository: { full_name: 'o/r' }, sender: { login: 's' } }],
-        ['star created no sender', 'star', { action: 'created', repository: { full_name: 'o/r' } }],
-        ['star array action', 'star', { action: ['created'] }],
-        ['star other action', 'star', { action: 'other' }],
-        ['star toString action', 'star', { action: { toString: 'x' } }],
-        ['repository', 'repository', { action: 'renamed', repository: { full_name: 'o/r' } }],
-        ['repository missing', 'repository', { action: 'renamed' }],
-        ['unknown event', 'workflow_run', {}],
-        ['array payload ping', 'ping', []],
-        ['array payload push', 'push', []],
-        ['zero payload', 'ping', 0],
-        ['false payload', 'ping', false],
-        ['null payload', 'ping', null],
-        ['number payload', 'ping', 5],
-        ['string payload', 'ping', 's'],
-        ['null action', 'push', { ...full, action: null }],
-    ]) await hook(`webhook ${name}`, event, JSON.stringify(payload));
-}
-
 export async function vendors(t, H, H2) {
     await t.req('vendor register bad vendor', 'POST', '/v1/connect/github/register', { headers: H, body: { token: 'x' } });
     await t.req('vendor register missing token', 'POST', '/v1/connect/openai/register', { headers: H, body: {} });
     await t.req('vendor register both invalid', 'POST', '/v1/connect/nope/register', { headers: H, body: {} });
     await t.req('vendor register no auth', 'POST', '/v1/connect/openai/register', { body: { token: 'x' } });
-    await t.req('vendor tokens empty', 'GET', '/v1/connect/tokens', { headers: H });
     await t.req('vendor token missing', 'GET', '/v1/connect/openai/token', { headers: H });
     await t.req('vendor register openai', 'POST', '/v1/connect/openai/register', { headers: H, body: { token: 'sk-openai-1' } });
     await t.req('vendor register anthropic', 'POST', '/v1/connect/anthropic/register', { headers: H, body: { token: 'sk-ant-é ✓' } });
@@ -186,61 +124,7 @@ export async function vendors(t, H, H2) {
     await t.req('vendor token other user', 'GET', '/v1/connect/anthropic/token', { headers: H2 });
     await t.req('vendor token github', 'GET', '/v1/connect/github/token', { headers: H });
     await t.req('vendor register openai again', 'POST', '/v1/connect/openai/register', { headers: H, body: { token: 'sk-openai-2' } });
-    await t.req('vendor tokens', 'GET', '/v1/connect/tokens', { headers: H });
     await t.req('vendor delete', 'DELETE', '/v1/connect/openai', { headers: H });
     await t.req('vendor delete again', 'DELETE', '/v1/connect/openai', { headers: H });
     await t.req('vendor delete with json body', 'DELETE', '/v1/connect/gemini', { headers: { ...H, 'content-type': 'application/json' }, raw: '' });
-    await t.req('vendor tokens after delete', 'GET', '/v1/connect/tokens', { headers: H });
-}
-
-export async function voice(t, H, mock) {
-    const V = mock.voice;
-    const page = (conversations, has_more = false, next_cursor = null) => ({ json: { conversations, has_more, next_cursor } });
-    const usage = (name) => t.req(`voice usage ${name}`, 'GET', '/v1/voice/usage', { headers: H });
-    const conv = (name, agentId = 'agent_1') => t.req(`voice conversation ${name}`, 'POST', '/v1/voice/conversations', { headers: H, body: { agentId } });
-
-    await t.req('voice usage no auth', 'GET', '/v1/voice/usage');
-    await t.req('voice conversation missing agent', 'POST', '/v1/voice/conversations', { headers: H, body: {} });
-    V.pages = { '': page([{ call_duration_secs: 10.5 }, { call_duration_secs: null }, {}, 7]) };
-    await usage('one page');
-    V.pages = { '': page([{ call_duration_secs: 0.1 }], true, 'c1'), c1: page([{ call_duration_secs: 0.2 }], true, 'c2'), c2: page([{ call_duration_secs: 3 }]) };
-    await usage('three pages');
-    for (const [name, pages] of [
-        ['missing cursor', { '': page([], true) }],
-        ['repeated cursor', { '': page([], true, 'c1'), c1: page([], true, 'c1') }],
-        ['number cursor', { '': page([], true, 5) }],
-        ['string duration', { '': page([{ call_duration_secs: '5' }]) }],
-        ['negative duration', { '': page([{ call_duration_secs: -1 }]) }],
-        ['huge duration', { '': { raw: '{"conversations":[{"call_duration_secs":1e999}],"has_more":false}' } }],
-        ['null conversation', { '': page([null]) }],
-        ['has_more string', { '': { json: { conversations: [], has_more: 'false' } } }],
-        ['conversations object', { '': { json: { conversations: {}, has_more: false } } }],
-        ['http 500', {}],
-        ['bad json', { '': { raw: 'x' } }],
-    ]) {
-        V.pages = pages;
-        await usage(name);
-    }
-    V.pages = { '': page([{ call_duration_secs: 7000 }], true, 'c1'), c1: page([{ call_duration_secs: 200 }], true, 'c2') };
-    await usage('cap reached mid-way');
-    await conv('cap reached');
-    V.pages = { '': page([{ call_duration_secs: 7199.5 }]) };
-    for (const [name, token, agent] of [
-        ['granted', { json: { token: jwt({ video: { room: 'room_conv_AbC123_x' } }) } }],
-        ['agent id in url', { json: { token: jwt({ video: { room: 'conv_1' } }) } }, 'a b&c=d#frag'],
-        ['token http 403', { status: 403, json: { detail: 'forbidden' } }],
-        ['token no room', { json: { token: jwt({ video: {} }) } }],
-        ['token number room', { json: { token: jwt({ video: { room: 5 } }) } }],
-        ['token null payload', { json: { token: jwt('null') } }],
-        ['token bad payload', { json: { token: jwt('{x') } }],
-        ['token without dots', { json: { token: 'abc' } }],
-        ['token number', { json: { token: 5 } }],
-        ['token null body', { raw: 'null' }],
-        ['token bad json', { raw: 'x' }],
-    ]) {
-        V.token = token;
-        await conv(name, agent);
-    }
-    V.pages = {};
-    await conv('usage failure');
 }

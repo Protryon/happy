@@ -26,12 +26,6 @@ pub struct S3 {
 }
 
 #[derive(Debug)]
-pub struct ObjectStat {
-    pub size: u64,
-    pub etag: String,
-}
-
-#[derive(Debug)]
 pub enum S3Error {
     NotFound,
     Other(String),
@@ -338,13 +332,6 @@ impl S3 {
     pub async fn put_object(&self, bucket: &str, key: &str, data: Vec<u8>) -> Result<(), S3Error> {
         Self::check(self.request("PUT", bucket, Some(key), None, data, None).await?).await?;
         Ok(())
-    }
-
-    pub async fn stat_object(&self, bucket: &str, key: &str) -> Result<ObjectStat, S3Error> {
-        let r = Self::check(self.request("HEAD", bucket, Some(key), None, vec![], None).await?).await?;
-        let size = r.headers().get("content-length").and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok()).unwrap_or(0);
-        let etag = r.headers().get("etag").and_then(|v| v.to_str().ok()).unwrap_or("").trim_matches('"').to_string();
-        Ok(ObjectStat { size, etag })
     }
 
     pub async fn get_object(&self, bucket: &str, key: &str) -> Result<Vec<u8>, S3Error> {

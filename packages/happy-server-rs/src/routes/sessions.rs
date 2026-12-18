@@ -1,4 +1,4 @@
-//! `sessionRoutes.ts` (v1/v2 sessions, v1 messages, archive, delete).
+//! `sessionRoutes.ts` (v1/v2 sessions, archive, delete).
 //! The avatar routes it also registers arrive with the file routes.
 
 use crate::app::App;
@@ -14,11 +14,6 @@ use std::sync::Arc;
 
 pub fn register(r: &mut Router) {
     r.get("/v1/sessions").auth().handle(h!(list_v1));
-
-    r.get("/v2/sessions/active")
-        .auth()
-        .query(object(vec![("limit", coerce_number().int().min(1.0).max(500.0).default(json!(150)))]).optional())
-        .handle(h!(list_active));
 
     r.get("/v2/sessions")
         .auth()
@@ -42,11 +37,6 @@ pub fn register(r: &mut Router) {
         ]))
         .auth()
         .handle(h!(create));
-
-    r.get("/v1/sessions/:sessionId/messages")
-        .params(object(vec![("sessionId", string())]))
-        .auth()
-        .handle(h!(messages_v1));
 
     r.post("/v1/sessions/:sessionId/archive")
         .params(object(vec![("sessionId", string())]))
@@ -83,30 +73,6 @@ async fn list_v1(app: Arc<App>, req: Req) -> HResult {
         .fetch_all(&app.pool)
         .await?;
     let sessions: Vec<Value> = rows.iter().map(|r| Session::from_row(r).list_json(true)).collect();
-    Reply::json(json!({ "sessions": sessions }))
-}
-
-fn query_limit(req: &Req, default: i64) -> i64 {
-    // `request.query?.limit || default`
-    match req.query_field("limit").and_then(|v| v.as_f64()) {
-        Some(n) if n != 0.0 && !n.is_nan() => n as i64,
-        _ => default,
-    }
-}
-
-async fn list_active(app: Arc<App>, req: Req) -> HResult {
-    let limit = query_limit(&req, 150);
-    let since = crate::util::ms_to_naive(crate::util::now_ms() - 15 * 60 * 1000);
-    let rows = sqlx::query(&format!(
-        r#"SELECT {} FROM "Session" WHERE "accountId" = $1 AND "active" = true AND "lastActiveAt" > $2 ORDER BY "lastActiveAt" DESC LIMIT $3"#,
-        SESSION_COLS
-    ))
-    .bind(&req.user_id)
-    .bind(since)
-    .bind(limit)
-    .fetch_all(&app.pool)
-    .await?;
-    let sessions: Vec<Value> = rows.iter().map(|r| Session::from_row(r).list_json(false)).collect();
     Reply::json(json!({ "sessions": sessions }))
 }
 
@@ -242,17 +208,6 @@ pub fn message_from_row(r: &sqlx::postgres::PgRow) -> Message {
         created_at: naive_to_ms(r.get("createdAt")),
         updated_at: naive_to_ms(r.get("updatedAt")),
     }
-}
-
-async fn messages_v1(app: Arc<App>, req: Req) -> HResult {
-    let sid = req.param("sessionId");
-    if find_session(&app, &sid, &req.user_id).await?.is_none() {
-        return Reply::code(404, json!({"error": "Session not found"}));
-    }
-    let rows = crate::history::read_latest(&app, &sid, 150).await?;
-    crate::history::shadow(&app, &sid, &rows, false);
-    let messages: Vec<Value> = rows.iter().map(|m| m.json()).collect();
-    Reply::json(json!({ "messages": messages }))
 }
 
 async fn archive(app: Arc<App>, req: Req) -> HResult {

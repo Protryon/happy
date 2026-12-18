@@ -118,8 +118,6 @@ pub struct Route {
     pub params: Option<S>,
     pub body: Option<S>,
     pub query: Option<S>,
-    /// Validated only; handlers read `Req::headers`.
-    pub headers: Option<S>,
     pub auth: bool,
     pub body_limit: usize,
     pub responses: Vec<(u16, S)>,
@@ -144,16 +142,8 @@ impl<'a> RouteBuilder<'a> {
         self.route.query = Some(s);
         self
     }
-    pub fn headers(mut self, s: S) -> Self {
-        self.route.headers = Some(s);
-        self
-    }
     pub fn auth(mut self) -> Self {
         self.route.auth = true;
-        self
-    }
-    pub fn body_limit(mut self, n: usize) -> Self {
-        self.route.body_limit = n;
         self
     }
     pub fn response(mut self, status: u16, s: S) -> Self {
@@ -200,7 +190,6 @@ impl Router {
                 params: None,
                 body: None,
                 query: None,
-                headers: None,
                 auth: false,
                 body_limit: DEFAULT_BODY_LIMIT,
                 responses: vec![],
@@ -216,9 +205,6 @@ impl Router {
     }
     pub fn put(&mut self, p: &'static str) -> RouteBuilder<'_> {
         self.add(Method::PUT, p)
-    }
-    pub fn patch(&mut self, p: &'static str) -> RouteBuilder<'_> {
-        self.add(Method::PATCH, p)
     }
     pub fn delete(&mut self, p: &'static str) -> RouteBuilder<'_> {
         self.add(Method::DELETE, p)
@@ -805,11 +791,6 @@ async fn dispatch(app: Arc<App>, req: hyper::Request<Incoming>, method: Method, 
             Err(i) => return (label, render(finalize(&route, error_reply(400, "Error", &zod::format_issues("querystring", &i)), Origin::ErrorHandler))),
         }
     }
-    if let Some(s) = &route.headers {
-        if let Err(i) = s.parse(Some(&node_headers(&parts.headers))) {
-            return (label, render(finalize(&route, error_reply(400, "Error", &zod::format_issues("headers", &i)), Origin::ErrorHandler)));
-        }
-    }
 
     // preHandler: authenticate.
     let mut user_id = String::new();
@@ -919,17 +900,6 @@ fn fallback_error(route: &Route) -> Reply {
         }),
     };
     Reply { status: 500, headers: vec![], body: Body::Json(body) }
-}
-
-/// `req.headers` as Node builds it: lowercase names, repeated values joined with
-/// ", " (latin1 for non-ASCII bytes).
-pub fn node_headers(h: &HeaderMap) -> Value {
-    let mut m = Map::new();
-    for name in h.keys() {
-        let vals: Vec<String> = h.get_all(name).iter().map(|v| v.as_bytes().iter().map(|&b| b as char).collect()).collect();
-        m.insert(name.as_str().to_string(), Value::String(vals.join(", ")));
-    }
-    Value::Object(m)
 }
 
 /// Header helper: first value of a possibly repeated header (`x-forwarded-*`).

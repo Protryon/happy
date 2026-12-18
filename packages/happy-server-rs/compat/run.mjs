@@ -10,7 +10,7 @@ const PG = { host: process.env.PGHOST || '127.0.0.1', port: process.env.PGPORT |
 const sqlFor = (db) => async (q) => execFileSync('psql', ['-h', PG.host, '-p', PG.port, '-U', 'postgres', '-d', db, '-At', '-v', 'ON_ERROR_STOP=1', '-c', q], { encoding: 'utf8' });
 
 const a = new Recorder(aBase);
-await scenario(a, { sql: sqlFor(aDb), side: 'ts', other: bBase });
+await scenario(a, { sql: sqlFor(aDb), side: 'ts', other: bBase, db: aDb });
 const b = new Recorder(bBase);
 // HISTORY_OFFLOAD=retain: before a query reads SessionMessage, the Rust server stops
 // deleting rows and puts the offloaded ones back (compat/history-compat.sh).
@@ -23,7 +23,7 @@ const rsSql = process.env.HISTORY_OFFLOAD === 'retain'
         return sqlFor(bDb)(q);
     }
     : sqlFor(bDb);
-await scenario(b, { sql: rsSql, side: 'rs', other: aBase });
+await scenario(b, { sql: rsSql, side: 'rs', other: aBase, db: bDb });
 
 if (process.env.DUMP) {
     const fs = await import('node:fs');

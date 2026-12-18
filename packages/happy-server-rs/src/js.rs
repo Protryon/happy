@@ -272,11 +272,6 @@ pub fn get<'a>(v: Option<&'a Value>, key: &str) -> Option<&'a Value> {
     }
 }
 
-/// True when destructuring `const { x } = v` would throw (v is null/undefined).
-pub fn destructure_throws(v: Option<&Value>) -> bool {
-    matches!(v, None | Some(Value::Null))
-}
-
 pub fn is_string(v: Option<&Value>) -> bool {
     matches!(v, Some(Value::String(_)))
 }

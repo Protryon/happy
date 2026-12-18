@@ -12,10 +12,10 @@ use crate::db;
 use crate::engine::Cmd;
 use crate::events::{self, ConnType, Filter, SocketHandle};
 use crate::js;
-use crate::models::{Artifact, Machine, ARTIFACT_COLS, MACHINE_COLS};
+use crate::models::{Machine, MACHINE_COLS};
 use crate::routes::sessions::find_session;
 use crate::socket;
-use crate::util::{cuid, ms_to_naive, naive_to_ms, now_ms, stablelib_b64_decode};
+use crate::util::{cuid, ms_to_naive, naive_to_ms, now_ms};
 use anyhow::{anyhow, bail};
 use serde_json::{json, Map, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -184,8 +184,6 @@ pub fn dispatch(app: &Arc<App>, s: &Arc<SocketHandle>, name: &str, args: Vec<Arg
         }
         "message" => s.enqueue("message", Box::pin(message(a, sh, args))),
         "usage-report" => s.enqueue("usage", Box::pin(usage_report(a, sh, args))),
-        "session-subscribe" => s.enqueue("subscribe", Box::pin(session_subscribe(a, sh, args, true))),
-        "session-unsubscribe" => s.enqueue("subscribe", Box::pin(session_subscribe(a, sh, args, false))),
         "machine-alive" => {
             tokio::spawn(machine_alive(a, sh, args));
         }
@@ -194,21 +192,6 @@ pub fn dispatch(app: &Arc<App>, s: &Arc<SocketHandle>, name: &str, args: Vec<Arg
         }
         "machine-update-state" => {
             tokio::spawn(machine_update(a, sh, args, true));
-        }
-        "artifact-read" => {
-            tokio::spawn(artifact_read(a, sh, args));
-        }
-        "artifact-update" => {
-            tokio::spawn(artifact_update(a, sh, args));
-        }
-        "artifact-create" => {
-            tokio::spawn(artifact_create(a, sh, args));
-        }
-        "artifact-delete" => {
-            tokio::spawn(artifact_delete(a, sh, args));
-        }
-        "access-key-get" => {
-            tokio::spawn(access_key_get(a, sh, args));
         }
         "error" => {
             // EventEmitter throws on an unhandled 'error' event: the TS process exits.
@@ -418,72 +401,6 @@ async fn message(app: Arc<App>, s: Arc<SocketHandle>, args: Args) {
 }
 
 // ---------------------------------------------------------------------------
-// sessionSubscribeHandler.ts
-// ---------------------------------------------------------------------------
-
-/// `z.object({ sids: z.array(z.string()).min(1).max(500) })`.
-fn parse_sids(d: &J) -> Option<Vec<String>> {
-    let J::Val(Value::Object(m)) = d else { return None };
-    let Some(Value::Array(a)) = m.get("sids") else { return None };
-    if a.is_empty() || a.len() > 500 {
-        return None;
-    }
-    let mut out: Vec<String> = Vec::new();
-    for v in a {
-        let Value::String(x) = v else { return None };
-        if !out.contains(x) {
-            out.push(x.clone());
-        }
-    }
-    Some(out)
-}
-
-async fn session_subscribe(app: Arc<App>, s: Arc<SocketHandle>, args: Args, subscribe: bool) {
-    let cb = args.j(1);
-    let event = if subscribe { "session-subscribe" } else { "session-unsubscribe" };
-    let r: anyhow::Result<()> = async {
-        count_event(&app, &s, event);
-        if s.conn_type != ConnType::MachineScoped {
-            return cb.call_opt(json!({"result": "error", "reason": "unsupported-client"}));
-        }
-        let Some(sids) = parse_sids(&args.j(0)) else {
-            return cb.call_opt(json!({"result": "error", "reason": "invalid"}));
-        };
-        if !subscribe {
-            for sid in &sids {
-                app.hub.leave(&s, &format!("user:{}:session:{}", s.user_id, sid));
-            }
-            return cb.call_opt(json!({"result": "success"}));
-        }
-        let owned: Vec<(String,)> = sqlx::query_as(r#"SELECT "id" FROM "Session" WHERE "accountId" = $1 AND "id" = ANY($2)"#)
-            .bind(&s.user_id)
-            .bind(&sids)
-            .fetch_all(&app.pool)
-            .await?;
-        let owned: std::collections::HashSet<String> = owned.into_iter().map(|r| r.0).collect();
-        let (subscribed, missing): (Vec<String>, Vec<String>) = sids.into_iter().partition(|x| owned.contains(x));
-        for sid in &subscribed {
-            app.hub.join(&s, &format!("user:{}:session:{}", s.user_id, sid));
-        }
-        tracing::info!(
-            module = "websocket",
-            "session-subscribe: machine {}, subscribed {}, missing {}",
-            s.machine_id.as_deref().unwrap_or("undefined"),
-            subscribed.len(),
-            missing.len()
-        );
-        cb.call_opt(json!({"result": "success", "subscribed": subscribed, "missing": missing}))
-    }
-    .await;
-    if let Err(e) = r {
-        tracing::error!(module = "websocket", "Error in {}: {}", event, e);
-        if let Err(e) = cb.call_opt(json!({"result": "error", "reason": "internal"})) {
-            crashed(event, &e);
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
 // usageHandler.ts
 // ---------------------------------------------------------------------------
 
@@ -649,257 +566,6 @@ async fn machine_update(app: Arc<App>, s: Arc<SocketHandle>, args: Args, state: 
         tracing::error!(module = "websocket", "Error in {}: {}", event, e);
         if let Err(e) = cb.call_if(json!({"result": "error", "message": "Internal error"})) {
             crashed(event, &e);
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
-// artifactUpdateHandler.ts
-// ---------------------------------------------------------------------------
-
-pub(crate) async fn find_artifact(app: &App, id: &str, uid: &str) -> anyhow::Result<Option<Artifact>> {
-    let row = sqlx::query(&format!(r#"SELECT {} FROM "Artifact" WHERE "id" = $1 AND "accountId" = $2 LIMIT 1"#, ARTIFACT_COLS))
-        .bind(id)
-        .bind(uid)
-        .fetch_optional(&app.pool)
-        .await?;
-    Ok(row.as_ref().map(Artifact::from_row))
-}
-
-fn b64(s: &str) -> anyhow::Result<Vec<u8>> {
-    stablelib_b64_decode(s).map_err(|e| anyhow!(e))
-}
-
-/// Runs an artifact handler body with the shared catch block.
-async fn artifact_guard(event: &str, cb: &J<'_>, r: anyhow::Result<()>) {
-    if let Err(e) = r {
-        tracing::error!(module = "websocket", "Error in {}: {}", event, e);
-        if let Err(e) = cb.call_if(json!({"result": "error", "message": "Internal error"})) {
-            crashed(event, &e);
-        }
-    }
-}
-
-async fn artifact_read(app: Arc<App>, s: Arc<SocketHandle>, args: Args) {
-    let cb = args.j(1);
-    let r: anyhow::Result<()> = async {
-        count_event(&app, &s, "artifact-read");
-        let d = args.j(0);
-        d.destructure()?;
-        let id = d.get("artifactId");
-        if !js::truthy(id) {
-            return cb.call_if(json!({"result": "error", "message": "Invalid parameters"}));
-        }
-        let Some(a) = find_artifact(&app, pstr(id)?, &s.user_id).await? else {
-            return cb.call_if(json!({"result": "error", "message": "Artifact not found"}));
-        };
-        cb.call(json!({"result": "success", "artifact": a.socket_json()}))
-    }
-    .await;
-    artifact_guard("artifact-read", &cb, r).await;
-}
-
-async fn artifact_update(app: Arc<App>, s: Arc<SocketHandle>, args: Args) {
-    let cb = args.j(1);
-    let r: anyhow::Result<()> = async {
-        count_event(&app, &s, "artifact-update");
-        let d = args.j(0);
-        d.destructure()?;
-        let (id, header, body) = (d.get("artifactId"), d.get("header"), d.get("body"));
-        if !js::truthy(id) {
-            return cb.call_if(json!({"result": "error", "message": "Invalid parameters"}));
-        }
-        let (has_h, has_b) = (js::truthy(header), js::truthy(body));
-        if !has_h && !has_b {
-            return cb.call_if(json!({"result": "error", "message": "No updates provided"}));
-        }
-        let part_ok = |v: Option<&Value>| js::is_string(js::get(v, "data")) && is_num(js::get(v, "expectedVersion"));
-        if has_h && !part_ok(header) {
-            return cb.call_if(json!({"result": "error", "message": "Invalid header parameters"}));
-        }
-        if has_b && !part_ok(body) {
-            return cb.call_if(json!({"result": "error", "message": "Invalid body parameters"}));
-        }
-        let id = pstr(id)?;
-        let Some(cur) = find_artifact(&app, id, &s.user_id).await? else {
-            return cb.call_if(json!({"result": "error", "message": "Artifact not found"}));
-        };
-        let part = |v: Option<&Value>| (js::get(v, "data").and_then(|x| x.as_str()).unwrap_or("").to_string(), num(js::get(v, "expectedVersion")));
-        let (hd, hv) = part(header);
-        let (bd, bv) = part(body);
-        let mismatch_resp = |a: &Artifact, h: bool, b: bool| {
-            let mut o = Map::new();
-            o.insert("result".into(), json!("version-mismatch"));
-            if h {
-                o.insert("header".into(), json!({"currentVersion": a.header_version, "currentData": crate::util::b64_encode(&a.header)}));
-            }
-            if b {
-                o.insert("body".into(), json!({"currentVersion": a.body_version, "currentData": crate::util::b64_encode(&a.body)}));
-            }
-            Value::Object(o)
-        };
-        let hm = has_h && cur.header_version as f64 != hv;
-        let bm = has_b && cur.body_version as f64 != bv;
-        if hm || bm {
-            return cb.call(mismatch_resp(&cur, hm, bm));
-        }
-        let seq = cur.seq.checked_add(1).ok_or_else(|| anyhow!("integer overflow"))?;
-        let hbytes = if has_h { Some(b64(&hd)?) } else { None };
-        let bbytes = if has_b { Some(b64(&bd)?) } else { None };
-        let (hv, bv) = (cur.header_version, cur.body_version);
-        let (hn, bn) = (hv.checked_add(1).ok_or_else(|| anyhow!("overflow"))?, bv.checked_add(1).ok_or_else(|| anyhow!("overflow"))?);
-        let mut sets = String::from(r#""updatedAt" = $1, "seq" = $2"#);
-        let mut wheres = String::from(r#""id" = $3 AND "accountId" = $4"#);
-        let mut i = 5;
-        for (on, data, ver) in [(has_h, "header", "headerVersion"), (has_b, "body", "bodyVersion")] {
-            if on {
-                sets.push_str(&format!(r#", "{}" = ${}, "{}" = ${}"#, data, i, ver, i + 1));
-                wheres.push_str(&format!(r#" AND "{}" = ${}"#, ver, i + 2));
-                i += 3;
-            }
-        }
-        let sql = format!(r#"UPDATE "Artifact" SET {} WHERE {}"#, sets, wheres);
-        let mut q = sqlx::query(&sql).bind(db::now()).bind(seq).bind(id).bind(&s.user_id);
-        if let Some(h) = &hbytes {
-            q = q.bind(h).bind(hn).bind(hv);
-        }
-        if let Some(b) = &bbytes {
-            q = q.bind(b).bind(bn).bind(bv);
-        }
-        let n = q.execute(&app.pool).await?.rows_affected();
-        if n == 0 {
-            let current = find_artifact(&app, id, &s.user_id).await?;
-            let resp = match &current {
-                Some(c) => mismatch_resp(c, has_h, has_b),
-                None => json!({"result": "version-mismatch"}),
-            };
-            return cb.call(resp);
-        }
-        let useq = db::allocate_user_seq_pool(&app.pool, &s.user_id).await?;
-        let hu = has_h.then(|| json!({"value": hd, "version": hn}));
-        let bu = has_b.then(|| json!({"value": bd, "version": bn}));
-        app.hub.emit_update(&s.user_id, events::update_artifact_update(id, useq, hu, bu), Filter::UserScopedOnly, None);
-        let mut o = Map::new();
-        o.insert("result".into(), json!("success"));
-        if has_h {
-            o.insert("header".into(), json!({"version": hn, "data": hd}));
-        }
-        if has_b {
-            o.insert("body".into(), json!({"version": bn, "data": bd}));
-        }
-        cb.call(Value::Object(o))
-    }
-    .await;
-    artifact_guard("artifact-update", &cb, r).await;
-}
-
-async fn artifact_create(app: Arc<App>, s: Arc<SocketHandle>, args: Args) {
-    let cb = args.j(1);
-    let r: anyhow::Result<()> = async {
-        count_event(&app, &s, "artifact-create");
-        let d = args.j(0);
-        d.destructure()?;
-        let (id, header, body, dek) = (d.get("id"), d.get("header"), d.get("body"), d.get("dataEncryptionKey"));
-        if !js::truthy(id) || !js::is_string(header) || !js::is_string(body) || !js::is_string(dek) {
-            return cb.call_if(json!({"result": "error", "message": "Invalid parameters"}));
-        }
-        let id = pstr(id)?;
-        let existing = sqlx::query(&format!(r#"SELECT {} FROM "Artifact" WHERE "id" = $1"#, ARTIFACT_COLS)).bind(id).fetch_optional(&app.pool).await?;
-        if let Some(row) = existing {
-            let a = Artifact::from_row(&row);
-            if a.account_id != s.user_id {
-                return cb.call_if(json!({"result": "error", "message": "Artifact with this ID already exists for another account"}));
-            }
-            return cb.call(json!({"result": "success", "artifact": a.socket_json()}));
-        }
-        let (h, b, k) = (b64(header.unwrap().as_str().unwrap())?, b64(body.unwrap().as_str().unwrap())?, b64(dek.unwrap().as_str().unwrap())?);
-        let now = db::now();
-        let row = sqlx::query(&format!(
-            r#"INSERT INTO "Artifact" ("id","accountId","header","headerVersion","body","bodyVersion","dataEncryptionKey","seq","createdAt","updatedAt")
-               VALUES ($1,$2,$3,1,$4,1,$5,0,$6,$6) RETURNING {}"#,
-            ARTIFACT_COLS
-        ))
-        .bind(id)
-        .bind(&s.user_id)
-        .bind(&h)
-        .bind(&b)
-        .bind(&k)
-        .bind(now)
-        .fetch_one(&app.pool)
-        .await?;
-        let a = Artifact::from_row(&row);
-        let seq = db::allocate_user_seq_pool(&app.pool, &s.user_id).await?;
-        app.hub.emit_update(&s.user_id, events::new_artifact_update(&a, seq), Filter::UserScopedOnly, None);
-        cb.call(json!({"result": "success", "artifact": a.socket_json()}))
-    }
-    .await;
-    artifact_guard("artifact-create", &cb, r).await;
-}
-
-async fn artifact_delete(app: Arc<App>, s: Arc<SocketHandle>, args: Args) {
-    let cb = args.j(1);
-    let r: anyhow::Result<()> = async {
-        count_event(&app, &s, "artifact-delete");
-        let d = args.j(0);
-        d.destructure()?;
-        let id = d.get("artifactId");
-        if !js::truthy(id) {
-            return cb.call_if(json!({"result": "error", "message": "Invalid parameters"}));
-        }
-        let id = pstr(id)?;
-        if find_artifact(&app, id, &s.user_id).await?.is_none() {
-            return cb.call_if(json!({"result": "error", "message": "Artifact not found"}));
-        }
-        let r = sqlx::query(r#"DELETE FROM "Artifact" WHERE "id" = $1"#).bind(id).execute(&app.pool).await?;
-        db::expect_row(r)?;
-        let seq = db::allocate_user_seq_pool(&app.pool, &s.user_id).await?;
-        app.hub.emit_update(&s.user_id, events::simple_update(seq, "delete-artifact", "artifactId", id), Filter::UserScopedOnly, None);
-        cb.call(json!({"result": "success"}))
-    }
-    .await;
-    artifact_guard("artifact-delete", &cb, r).await;
-}
-
-// ---------------------------------------------------------------------------
-// accessKeyHandler.ts
-// ---------------------------------------------------------------------------
-
-async fn access_key_get(app: Arc<App>, s: Arc<SocketHandle>, args: Args) {
-    let cb = args.j(1);
-    let r: anyhow::Result<()> = async {
-        let d = args.j(0);
-        d.destructure()?;
-        let (sid, mid) = (d.get("sessionId"), d.get("machineId"));
-        if !js::truthy(sid) || !js::truthy(mid) {
-            return cb.call_if(json!({"ok": false, "error": "Invalid parameters: sessionId and machineId are required"}));
-        }
-        let (sid, mid) = (pstr(sid)?, pstr(mid)?);
-        let session = find_session(&app, sid, &s.user_id).await?;
-        let machine = find_machine(&app, &s.user_id, mid).await?;
-        if session.is_none() || machine.is_none() {
-            return cb.call_if(json!({"ok": false, "error": "Session or machine not found"}));
-        }
-        let key: Option<(String, i32, chrono::NaiveDateTime, chrono::NaiveDateTime)> = sqlx::query_as(
-            r#"SELECT "data","dataVersion","createdAt","updatedAt" FROM "AccessKey" WHERE "accountId" = $1 AND "machineId" = $2 AND "sessionId" = $3"#,
-        )
-        .bind(&s.user_id)
-        .bind(mid)
-        .bind(sid)
-        .fetch_optional(&app.pool)
-        .await?;
-        let resp = match key {
-            Some((data, ver, c, u)) => json!({"ok": true, "accessKey": {"data": data, "dataVersion": ver, "createdAt": naive_to_ms(c), "updatedAt": naive_to_ms(u)}}),
-            None => json!({"ok": true, "accessKey": null}),
-        };
-        cb.call_if(resp)?;
-        tracing::info!(module = "websocket-access-key", "Access key retrieved for session {}, machine {}", sid, mid);
-        Ok(())
-    }
-    .await;
-    if let Err(e) = r {
-        tracing::error!(module = "websocket", "Error in access-key-get: {}", e);
-        if let Err(e) = cb.call_if(json!({"ok": false, "error": "Internal error"})) {
-            crashed("access-key-get", &e);
         }
     }
 }

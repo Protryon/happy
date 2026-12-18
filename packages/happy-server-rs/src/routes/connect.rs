@@ -1,5 +1,5 @@
 //! `connectRoutes.ts` with `app/github/*` and `modules/github.ts`: GitHub OAuth,
-//! webhooks and disconnect, and the encrypted inference-vendor tokens.
+//! disconnect, and the encrypted inference-vendor tokens.
 
 use crate::app::App;
 use crate::db::{self, expect_row};
@@ -9,10 +9,8 @@ use crate::h;
 use crate::http::{HResult, Reply, Req, Router};
 use crate::js;
 use crate::util::{cuid, random_key};
-use crate::zod::{any, array, boolean, enumeration, literal, object, string};
-use hmac::{Hmac, Mac};
-use serde_json::{json, Map, Value};
-use sha2::Sha256;
+use crate::zod::{enumeration, literal, object, string};
+use serde_json::{json, Value};
 use std::sync::Arc;
 
 const APP_URL: &str = "https://app.happy.engineering";
@@ -27,18 +25,6 @@ pub fn register(r: &mut Router) {
         .handle(h!(github_params));
 
     r.get("/v1/connect/github/callback").query(object(vec![("code", string()), ("state", string())])).handle(h!(github_callback));
-
-    r.post("/v1/connect/github/webhook")
-        .headers(object(vec![
-            ("x-hub-signature-256", string()),
-            ("x-github-event", string()),
-            ("x-github-delivery", string().optional()),
-        ]))
-        .body(any())
-        .response(200, object(vec![("received", boolean())]))
-        .response(401, object(vec![("error", string())]))
-        .response(500, object(vec![("error", string())]))
-        .handle(h!(github_webhook));
 
     r.delete("/v1/connect/github")
         .auth()
@@ -59,10 +45,6 @@ pub fn register(r: &mut Router) {
         .params(vendor())
         .response(200, object(vec![("success", literal(json!(true)))]))
         .handle(h!(vendor_delete));
-    r.get("/v1/connect/tokens")
-        .auth()
-        .response(200, object(vec![("tokens", array(object(vec![("vendor", string()), ("token", string())])))]))
-        .handle(h!(vendor_tokens));
 }
 
 // ---------------------------------------------------------------------------
@@ -322,108 +304,6 @@ async fn github_disconnect_route(app: Arc<App>, req: Req) -> HResult {
 }
 
 // ---------------------------------------------------------------------------
-// GitHub webhooks (@octokit/webhooks `verifyAndReceive`)
-// ---------------------------------------------------------------------------
-
-async fn github_webhook(app: Arc<App>, req: Req) -> HResult {
-    // `rawBody` is set by the JSON content-type parser only, and is falsy when empty.
-    let media = req.header("content-type").and_then(|c| c.split(';').next()).map(|m| m.trim().to_ascii_lowercase());
-    let raw = String::from_utf8_lossy(&req.raw_body).into_owned();
-    if media.as_deref() != Some("application/json") || raw.is_empty() {
-        tracing::error!(module = "github-webhook", "Raw body not available for webhook signature verification");
-        return Reply::error(500, "Server configuration error");
-    }
-    let Some(secret) = &app.config.github_webhook_secret else {
-        tracing::error!(module = "github-webhook", "GitHub webhooks not initialized");
-        return Reply::error(500, "Webhooks not configured");
-    };
-    let headers = crate::http::node_headers(&req.headers);
-    let header = |k: &str| headers.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string();
-    let (signature, name) = (header("x-hub-signature-256"), header("x-github-event"));
-
-    let mut mac = Hmac::<Sha256>::new_from_slice(secret.as_bytes()).expect("hmac key");
-    mac.update(raw.as_bytes());
-    let expected = format!("sha256={}", hex::encode(mac.finalize().into_bytes()));
-    if signature.is_empty() || signature != expected {
-        return Reply::error(500, "Internal server error");
-    }
-    // `JSON.parse(rawBody)` again: a whitespace-only body parsed as `{}` fails here.
-    let Ok(payload) = js::parse(&raw) else { return Reply::error(500, "Internal server error") };
-    if name.is_empty() || !js::truthy(Some(&payload)) {
-        return Reply::error(500, "Internal server error"); // "Event name not passed"
-    }
-    match receive(&name, &payload) {
-        Ok(()) => Reply::json(json!({"received": true})),
-        Err(()) => Reply::error(500, "Internal server error"),
-    }
-}
-
-/// Runs the hooks `modules/github.ts` registers; `Err` if any of them throws.
-fn receive(name: &str, payload: &Value) -> Result<(), ()> {
-    // `"action" in payload` throws for primitives.
-    let action = match payload {
-        Value::Object(m) => m.get("action"),
-        Value::Array(_) => None,
-        _ => return Err(()),
-    };
-    let mut hooks = vec![];
-    if js::truthy(action) {
-        hooks.push(format!("{}.{}", name, js::to_string_checked(action)?));
-    }
-    hooks.push(name.to_string());
-
-    let p = Some(payload);
-    // `a.b` throws when `a` is null or undefined; a template literal throws when
-    // the value cannot become a string.
-    let obj = |k: &str| -> Result<Option<&Value>, ()> {
-        match js::get(p, k) {
-            None | Some(Value::Null) => Err(()),
-            v => Ok(v),
-        }
-    };
-    let text = |v: Option<&Value>| js::to_string_checked(v).map(|_| ());
-    let mut failed = false;
-    for hook in &hooks {
-        let r = match hook.as_str() {
-            "push" => (|| {
-                text(js::get(obj("repository")?, "full_name"))?;
-                text(js::get(obj("pusher")?, "name"))
-            })(),
-            "pull_request" => (|| {
-                text(js::get(p, "action"))?;
-                text(js::get(obj("repository")?, "full_name"))?;
-                let pr = obj("pull_request")?;
-                text(js::get(pr, "number"))?;
-                text(js::get(pr, "title"))
-            })(),
-            "issues" => (|| {
-                text(js::get(p, "action"))?;
-                text(js::get(obj("repository")?, "full_name"))?;
-                let issue = obj("issue")?;
-                text(js::get(issue, "number"))?;
-                text(js::get(issue, "title"))
-            })(),
-            "star.created" | "star.deleted" => (|| {
-                text(js::get(obj("repository")?, "full_name"))?;
-                text(js::get(obj("sender")?, "login"))
-            })(),
-            "repository" => (|| {
-                text(js::get(p, "action"))?;
-                text(js::get(obj("repository")?, "full_name"))
-            })(),
-            _ => Ok(()),
-        };
-        failed |= r.is_err();
-    }
-    tracing::info!(module = "github-webhook", event = name, "Received webhook event: {}", name);
-    if failed {
-        tracing::error!(module = "github-webhook", "Webhook handler error: {}", name);
-        return Err(());
-    }
-    Ok(())
-}
-
-// ---------------------------------------------------------------------------
 // Inference vendor tokens
 // ---------------------------------------------------------------------------
 
@@ -466,19 +346,4 @@ async fn vendor_delete(app: Arc<App>, req: Req) -> HResult {
         .await?;
     expect_row(r)?;
     Reply::json(json!({"success": true}))
-}
-
-async fn vendor_tokens(app: Arc<App>, req: Req) -> HResult {
-    let uid = req.user_id.clone();
-    let rows: Vec<(String, Vec<u8>)> =
-        sqlx::query_as(r#"SELECT "vendor","token" FROM "ServiceAccountToken" WHERE "accountId" = $1"#).bind(&uid).fetch_all(&app.pool).await?;
-    let mut tokens = Vec::new();
-    for (vendor, t) in rows {
-        let token = app.auth.decrypt_string(&["user", &uid, "vendors", &vendor, "token"], &t)?;
-        let mut m = Map::new();
-        m.insert("vendor".into(), json!(vendor));
-        m.insert("token".into(), json!(token));
-        tokens.push(Value::Object(m));
-    }
-    Reply::json(json!({"tokens": tokens}))
 }

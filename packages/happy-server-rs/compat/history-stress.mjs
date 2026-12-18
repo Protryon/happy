@@ -5,7 +5,7 @@
 //   incremental pages, session delete, tampering.
 // - crash: kill after each write step, restart, converge.
 // - throttle.
-// - retain: every v3 page (after/before, limits 1/7/100/500) and v1 compared with
+// - retain: every v3 page (after/before, limits 1/7/100/500) compared with
 //   the same reads in off mode, during and after deletion; rehydrate (one session,
 //   crash, all, again) back to an identical table; the TS server on the rehydrated
 //   database (the same reads, then phase1 against the Rust server on a copy);
@@ -259,7 +259,6 @@ async function api(db) {
         session: async (tag) => (await t.req('s', 'POST', '/v1/sessions', { headers: H, body: { tag, metadata: 'm' } })).session.id,
         send: (sid, messages) => t.req('send', 'POST', `/v3/sessions/${sid}/messages`, { headers: H, body: { messages } }),
         get: (sid, q) => t.req('get', 'GET', `/v3/sessions/${sid}/messages${q}`, { headers: H }),
-        v1: (sid) => t.req('v1', 'GET', `/v1/sessions/${sid}/messages`, { headers: H }),
         del: (sid) => t.req('del', 'DELETE', `/v1/sessions/${sid}`, { headers: H }),
     };
 }
@@ -405,7 +404,7 @@ async function stress() {
     let c = await checkAll(db, 'after drain');
     await checkBacklog(db, 'after drain');
     check(c.rows > total / 2, `most rows paged (${c.rows} of ${total})`);
-    // 4. Shadow reads: v3 paging both ways at several limits, and v1.
+    // 4. Shadow reads: v3 paging both ways at several limits.
     const m0 = await metrics();
     for (const sid of sids) {
         for (const limit of [1, 7, 100, 500]) {
@@ -424,7 +423,6 @@ async function stress() {
                 if (!r.hasMore) break;
             }
         }
-        await a.v1(sid);
     }
     await sleep(1500);
     const m1 = await metrics();
@@ -564,7 +562,7 @@ function dumpRows(db) {
 const tableHash = (db) =>
     psql(db, `SELECT md5(COALESCE(string_agg(concat_ws('|', "id", "sessionId", "seq", "localId", "content"::text, "createdAt", "updatedAt"), E'\n' ORDER BY "id"), '')) FROM "SessionMessage"`).trim();
 
-/** Raw response bodies of every v3 page (after and before, limits 1/7/100/500) and v1, per session. */
+/** Raw response bodies of every v3 page (after and before, limits 1/7/100/500), per session. */
 async function record(base, H, sids) {
     const out = new Map();
     const get = async (p) => (await fetch(base + p, { headers: H })).text();
@@ -582,8 +580,6 @@ async function record(base, H, sids) {
                 }
             }
         }
-        const path = `/v1/sessions/${sid}/messages`;
-        out.set(path, await get(path));
     }
     return out;
 }

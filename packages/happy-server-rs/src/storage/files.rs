@@ -1,6 +1,6 @@
 //! `storage/files.ts`: local directory (`DATA_DIR/files`) or S3 when `S3_HOST` is set.
 
-use super::s3::{S3Error, S3};
+use super::s3::S3;
 use crate::config::Config;
 use std::path::{Component, Path, PathBuf};
 
@@ -123,17 +123,6 @@ impl Files {
         self.delete_prefix(&prefix, &prefix).await
     }
 
-    pub async fn delete_project_avatars(&self, project_id: &str) -> anyhow::Result<()> {
-        let prefix = format!("projects/{}/avatar", project_id);
-        self.delete_prefix(&prefix, &format!("{}/", prefix)).await
-    }
-
-    pub async fn stat(&self, key: &str) -> Result<super::s3::ObjectStat, S3Error> {
-        match &self.s3 {
-            Some(s3) => s3.stat_object(&self.bucket, key).await,
-            None => Err(S3Error::Other("local storage".into())),
-        }
-    }
 }
 
 /// Node's `path.join` + `path.resolve` semantics for a relative path under `base`.
