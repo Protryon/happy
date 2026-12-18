@@ -44,8 +44,7 @@ impl Ack {
         if self.sent.swap(true, Ordering::Relaxed) {
             return;
         }
-        let (t, a) = socket::encode(socket::ACK, "/", Some(self.id), Some(&Value::Array(args)));
-        let _ = self.tx.send(Cmd::Emit(t, a));
+        let _ = self.tx.send(Cmd::Emit(socket::encode_out(socket::ACK, "/", Some(self.id), Some(&Value::Array(args)))));
     }
 }
 
@@ -221,42 +220,43 @@ async fn update_session_field(app: Arc<App>, s: Arc<SocketHandle>, args: Args, a
             return cb.call_if(json!({"result": "error"}));
         }
         let sid = pstr(sid)?;
-        let Some(session) = find_session(&app, sid, &s.user_id).await? else {
+        let ev = num(ev);
+        // A version no row can have binds as NULL, so only the mismatch is left.
+        let expected = (ev.fract() == 0.0 && ev >= i32::MIN as f64 && ev < i32::MAX as f64).then_some(ev as i32);
+        // Read, compare-and-set and user seq in one statement: the update runs
+        // only when the version read matches, the seq only when it updated.
+        let row: Option<(i32, Option<String>, i64, Option<i32>)> = sqlx::query_as(&format!(
+            r#"WITH s AS (SELECT "{ver}" AS v, "{col}" AS c FROM "Session" WHERE "id" = $1 AND "accountId" = $2 LIMIT 1),
+              u AS (UPDATE "Session" SET "{col}" = $3, "{ver}" = $5 + 1, "updatedAt" = $4
+                    WHERE "id" = $1 AND "{ver}" = $5 AND (SELECT v FROM s) = $5 RETURNING 1),
+              a AS (UPDATE "Account" SET "seq" = "seq" + 1, "updatedAt" = $4
+                    WHERE "id" = $2 AND EXISTS (SELECT 1 FROM u) RETURNING "seq")
+            SELECT s.v, s.c, (SELECT count(*) FROM u), (SELECT "seq" FROM a) FROM s"#,
+            col = col,
+            ver = ver_col
+        ))
+        .bind(sid)
+        .bind(&s.user_id)
+        .bind(value.and_then(|v| v.as_str()))
+        .bind(db::now())
+        .bind(expected)
+        .fetch_optional(&app.pool)
+        .await?;
+        let Some((cur_ver, cur_val, updated, seq)) = row else {
             return if agent_state { cb.call(json!({"result": "error"})) } else { Ok(()) };
         };
-        let (cur_ver, cur_val) = if agent_state {
-            (session.agent_state_version, json!(session.agent_state))
-        } else {
-            (session.metadata_version, json!(session.metadata))
-        };
-        let mismatch = || {
+        if updated == 0 {
+            if cur_ver as f64 == ev && cur_ver == i32::MAX {
+                return Err(anyhow!("integer overflow"));
+            }
             let mut m = Map::new();
             m.insert("result".into(), json!("version-mismatch"));
             m.insert("version".into(), json!(cur_ver));
-            m.insert(field.into(), cur_val.clone());
-            Value::Object(m)
-        };
-        let ev = num(ev);
-        if cur_ver as f64 != ev {
-            return cb.call(mismatch());
+            m.insert(field.into(), json!(cur_val));
+            return cb.call(Value::Object(m));
         }
-        let next = cur_ver.checked_add(1).ok_or_else(|| anyhow!("integer overflow"))?;
-        let n = sqlx::query(&format!(
-            r#"UPDATE "Session" SET "{}" = $1, "{}" = $2, "updatedAt" = $3 WHERE "id" = $4 AND "{}" = $5"#,
-            col, ver_col, ver_col
-        ))
-        .bind(value.and_then(|v| v.as_str()))
-        .bind(next)
-        .bind(db::now())
-        .bind(sid)
-        .bind(cur_ver)
-        .execute(&app.pool)
-        .await?
-        .rows_affected();
-        if n == 0 {
-            return cb.call(mismatch());
-        }
-        let seq = db::allocate_user_seq_pool(&app.pool, &s.user_id).await?;
+        let next = cur_ver + 1;
+        let seq = seq.ok_or(db::RecordNotFound)?;
         let upd = json!({"value": value, "version": next});
         let payload = events::update_session_update(
             sid,
@@ -351,7 +351,7 @@ async fn session_end(app: Arc<App>, s: Arc<SocketHandle>, args: Args) {
     }
 }
 
-async fn message(app: Arc<App>, s: Arc<SocketHandle>, args: Args) {
+async fn message(app: Arc<App>, s: Arc<SocketHandle>, mut args: Args) {
     let r: anyhow::Result<()> = async {
         count_event(&app, &s, "message");
         let d = args.j(0);
@@ -374,9 +374,20 @@ async fn message(app: Arc<App>, s: Arc<SocketHandle>, args: Args) {
             s.conn_type.as_str(),
             if s.conn_type == ConnType::SessionScoped { s.session_id.as_deref().unwrap_or("") } else { "N/A" }
         );
-        let sid = pstr(sid)?;
+        let sid = pstr(sid)?.to_string();
+        let sid = sid.as_str();
         let local_id = local_id.and_then(|v| v.as_str()).map(str::to_string);
-        let content = js::stringify(&json!({"t": "encrypted", "c": socket::buffers_to_json(message)}));
+        let mut content = String::with_capacity(32);
+        content.push_str(r#"{"t":"encrypted","c":"#);
+        socket::write_json(&mut content, message);
+        content.push('}');
+        // The message is not read again: take it (no copy) for the `new-message`
+        // update, which carries the content as it reads back from jsonb.
+        let message = match args.0.get_mut(0) {
+            Some(Arg::Val(Value::Object(m))) => m.get_mut("message").map(Value::take).unwrap_or_default(),
+            _ => Value::Null,
+        };
+        let stored = socket::stored_content(message);
         // Same session: the writer's queue keeps the order. Another session: wait
         // until the previous message is written, like TS's per-socket lock.
         let previous = s.last_message.lock().take();
@@ -390,7 +401,7 @@ async fn message(app: Arc<App>, s: Arc<SocketHandle>, args: Args) {
         crate::writer::submit(
             &app,
             sid,
-            crate::writer::Item::Socket(crate::writer::SocketMessage { user_id: s.user_id.clone(), socket_id: s.id.clone(), local_id, content, done }),
+            crate::writer::Item::Socket(crate::writer::SocketMessage { user_id: s.user_id.clone(), socket_id: s.id.clone(), local_id, content, stored, done }),
         );
         Ok(())
     }
@@ -433,7 +444,11 @@ async fn usage_report(app: Arc<App>, s: Arc<SocketHandle>, args: Args) {
             if find_session(&app, sid, &s.user_id).await?.is_none() {
                 return cb.call_if(json!({"success": false, "error": "Session not found"}));
             }
-            let data = js::stringify(&socket::buffers_to_json(&json!({"tokens": tokens, "cost": cost})));
+            let mut data = String::from(r#"{"tokens":"#);
+            socket::write_json(&mut data, tokens);
+            data.push_str(r#","cost":"#);
+            socket::write_json(&mut data, cost);
+            data.push('}');
             let now = db::now();
             let (id, created, updated): (String, chrono::NaiveDateTime, chrono::NaiveDateTime) = sqlx::query_as(
                 r#"INSERT INTO "UsageReport" ("id","key","accountId","sessionId","data","createdAt","updatedAt")

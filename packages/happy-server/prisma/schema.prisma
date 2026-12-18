@@ -119,6 +119,9 @@ model Session {
     @@unique([accountId, tag])
     @@index([accountId, updatedAt(sort: Desc)])
     @@index([projectId])
+    // Not expressible in Prisma 6: partial index "Session_lastActiveAt_active_idx"
+    // on ("lastActiveAt") WHERE "active", raw SQL in migration
+    // 20261218000001_presence_sweep_indexes (presence timeout sweep).
 }
 
 //
@@ -289,6 +292,9 @@ model Machine {
 
     @@unique([accountId, id])
     @@index([accountId])
+    // Not expressible in Prisma 6: partial index "Machine_lastActiveAt_active_idx"
+    // on ("lastActiveAt") WHERE "active", raw SQL in migration
+    // 20261218000001_presence_sweep_indexes (presence timeout sweep).
 }
 
 model UploadedFile {

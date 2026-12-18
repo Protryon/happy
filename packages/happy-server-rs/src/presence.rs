@@ -19,33 +19,30 @@ pub async fn run(app: Arc<App>) {
     }
 }
 
+/// One `UPDATE … RETURNING` per table (partial indexes on `"lastActiveAt" WHERE
+/// "active"`, migration `20261218000001_presence_sweep_indexes`): a row that got a
+/// heartbeat since the cutoff is no longer matched, so it is not timed out.
 async fn sweep(app: &App) -> anyhow::Result<()> {
     let cutoff = crate::util::ms_to_naive(crate::util::now_ms() - TIMEOUT_MS);
-    let sessions: Vec<(String, String)> =
-        sqlx::query_as(r#"SELECT "id","accountId" FROM "Session" WHERE "active" = true AND "lastActiveAt" <= $1"#).bind(cutoff).fetch_all(&app.pool).await?;
-    for (id, account) in sessions {
-        let updated: Option<(chrono::NaiveDateTime,)> =
-            sqlx::query_as(r#"UPDATE "Session" SET "active" = false, "updatedAt" = $2 WHERE "id" = $1 AND "active" = true RETURNING "lastActiveAt""#)
-                .bind(&id)
-                .bind(crate::db::now())
-                .fetch_optional(&app.pool)
-                .await?;
-        if let Some((last,)) = updated {
-            app.hub.emit_ephemeral(&account, events::session_activity(&id, false, naive_to_ms(last) as f64, false), Filter::UserScopedOnly);
-        }
+    let sessions: Vec<(String, String, chrono::NaiveDateTime)> = sqlx::query_as(
+        r#"UPDATE "Session" SET "active" = false, "updatedAt" = $2 WHERE "active" = true AND "lastActiveAt" <= $1 RETURNING "id","accountId","lastActiveAt""#,
+    )
+    .bind(cutoff)
+    .bind(crate::db::now())
+    .fetch_all(&app.pool)
+    .await?;
+    for (id, account, last) in sessions {
+        app.hub.emit_ephemeral(&account, events::session_activity(&id, false, naive_to_ms(last) as f64, false), Filter::UserScopedOnly);
     }
-    let machines: Vec<(String, String)> =
-        sqlx::query_as(r#"SELECT "id","accountId" FROM "Machine" WHERE "active" = true AND "lastActiveAt" <= $1"#).bind(cutoff).fetch_all(&app.pool).await?;
-    for (id, account) in machines {
-        let updated: Option<(chrono::NaiveDateTime,)> =
-            sqlx::query_as(r#"UPDATE "Machine" SET "active" = false, "updatedAt" = $2 WHERE "id" = $1 AND "active" = true RETURNING "lastActiveAt""#)
-                .bind(&id)
-                .bind(crate::db::now())
-                .fetch_optional(&app.pool)
-                .await?;
-        if let Some((last,)) = updated {
-            app.hub.emit_ephemeral(&account, events::machine_activity(&json!(id), false, naive_to_ms(last) as f64), Filter::UserScopedOnly);
-        }
+    let machines: Vec<(String, String, chrono::NaiveDateTime)> = sqlx::query_as(
+        r#"UPDATE "Machine" SET "active" = false, "updatedAt" = $2 WHERE "active" = true AND "lastActiveAt" <= $1 RETURNING "id","accountId","lastActiveAt""#,
+    )
+    .bind(cutoff)
+    .bind(crate::db::now())
+    .fetch_all(&app.pool)
+    .await?;
+    for (id, account, last) in machines {
+        app.hub.emit_ephemeral(&account, events::machine_activity(&json!(id), false, naive_to_ms(last) as f64), Filter::UserScopedOnly);
     }
     Ok(())
 }

@@ -65,14 +65,13 @@ pub struct SocketRooms {
 }
 
 impl SocketHandle {
-    pub fn send_packet(&self, text: String, attachments: Vec<Vec<u8>>) {
-        let _ = self.tx.send(crate::engine::Cmd::Emit(text, attachments));
+    pub fn send_packet(&self, out: crate::engine::Out) {
+        let _ = self.tx.send(crate::engine::Cmd::Emit(out));
     }
 
     /// `socket.emit(event, payload)`.
     pub fn emit(&self, event: &str, payload: Value) {
-        let (t, a) = crate::socket::encode_event(event, &[payload]);
-        self.send_packet(t, a);
+        self.send_packet(crate::socket::encode_event(event, &payload));
     }
 
     pub fn is_closed(&self) -> bool {
@@ -185,9 +184,9 @@ impl Hub {
         if targets.is_empty() {
             return;
         }
-        let (text, atts) = crate::socket::encode_event(event, std::slice::from_ref(payload));
+        let out = crate::socket::encode_event(event, payload);
         for s in targets {
-            s.send_packet(text.clone(), atts.clone());
+            s.send_packet(out.clone());
         }
     }
 
@@ -220,8 +219,14 @@ impl Hub {
 // Builders (eventRouter.ts)
 // ---------------------------------------------------------------------------
 
+/// Built by moving `body` in (`json!` would deep-copy it through `to_value`).
 fn update(seq: i32, body: Value) -> Value {
-    json!({ "id": random_key_naked(12), "seq": seq, "body": body, "createdAt": now_ms() })
+    let mut m = Map::with_capacity(4);
+    m.insert("id".into(), Value::String(random_key_naked(12)));
+    m.insert("seq".into(), json!(seq));
+    m.insert("body".into(), body);
+    m.insert("createdAt".into(), json!(now_ms()));
+    Value::Object(m)
 }
 
 pub fn session_avatar(r#ref: &Option<String>, preview: &Option<String>, version: i32) -> Value {
@@ -261,8 +266,12 @@ pub fn simple_update(seq: i32, t: &str, key: &str, id: &str) -> Value {
     update(seq, Value::Object(b))
 }
 
-pub fn new_message_update(msg: &Value, session_id: &str, seq: i32) -> Value {
-    update(seq, json!({ "t": "new-message", "sid": session_id, "message": msg }))
+pub fn new_message_update(msg: Value, session_id: &str, seq: i32) -> Value {
+    let mut b = Map::with_capacity(3);
+    b.insert("t".into(), json!("new-message"));
+    b.insert("sid".into(), json!(session_id));
+    b.insert("message".into(), msg);
+    update(seq, Value::Object(b))
 }
 
 /// `buildUpdateSessionUpdate`: `undefined` arguments are omitted from JSON.

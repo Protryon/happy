@@ -298,6 +298,9 @@ pub struct History {
     /// `prefix_key(HANDY_MASTER_SECRET)`.
     key: [u8; 64],
     cache: Mutex<Cache>,
+    /// Pages being loaded into `cache`: concurrent misses on one page wait for
+    /// the first load instead of fetching and decoding it again.
+    loading: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// Throttles: the earliest time the next page may be written / deleted.
     next_slot: tokio::sync::Mutex<Instant>,
     delete_slot: tokio::sync::Mutex<Instant>,
@@ -324,6 +327,7 @@ impl History {
             store: Store::new(c),
             key: prefix_key(&c.master_secret),
             cache: Default::default(),
+            loading: Default::default(),
             next_slot: tokio::sync::Mutex::new(Instant::now()),
             delete_slot: tokio::sync::Mutex::new(Instant::now()),
             backlog: Default::default(),
@@ -366,21 +370,49 @@ fn cutoff_ms(c: &HistoryConfig) -> i64 {
     now_ms() - c.retention.max(c.settle).as_millis() as i64
 }
 
+fn cache_get(app: &App, key: &str) -> Option<Arc<PageFile>> {
+    let mut c = app.history.cache.lock();
+    c.tick += 1;
+    let t = c.tick;
+    let e = c.entries.get_mut(key)?;
+    e.2 = t;
+    Some(e.0.clone())
+}
+
+/// `decode` off the async workers: zstd and JSON over a whole page.
+async fn decode_blocking(bytes: Vec<u8>) -> anyhow::Result<PageFile> {
+    tokio::task::spawn_blocking(move || decode(&bytes)).await?
+}
+
 async fn page_cached(app: &App, p: &PageRec) -> anyhow::Result<Arc<PageFile>> {
-    {
-        let mut c = app.history.cache.lock();
-        c.tick += 1;
-        let t = c.tick;
-        if let Some(e) = c.entries.get_mut(&p.key) {
-            e.2 = t;
-            return Ok(e.0.clone());
-        }
+    if let Some(page) = cache_get(app, &p.key) {
+        return Ok(page);
     }
+    let gate = app.history.loading.lock().entry(p.key.clone()).or_default().clone();
+    let _loading = gate.lock().await;
+    if let Some(page) = cache_get(app, &p.key) {
+        return Ok(page);
+    }
+    let r = load_page(app, p).await;
+    let mut l = app.history.loading.lock();
+    if l.get(&p.key).is_some_and(|g| Arc::ptr_eq(g, &gate)) {
+        l.remove(&p.key);
+    }
+    r
+}
+
+async fn load_page(app: &App, p: &PageRec) -> anyhow::Result<Arc<PageFile>> {
     let bytes = get_object(app, &p.key).await?.with_context(|| format!("page {} is missing", p))?;
-    if sha256_hex(&bytes) != p.sha {
-        bail!("page {} does not match its sha256", p);
-    }
-    let page = Arc::new(decode(&bytes)?);
+    let sha = p.sha.clone();
+    let page = tokio::task::spawn_blocking(move || {
+        if sha256_hex(&bytes) != sha {
+            return Ok(None);
+        }
+        decode(&bytes).map(Some)
+    })
+    .await??;
+    let Some(page) = page else { bail!("page {} does not match its sha256", p) };
+    let page = Arc::new(page);
     let size = page.rows.iter().map(|r| r.content.len() + r.id.len() + 64).sum::<usize>() + 128;
     let mut c = app.history.cache.lock();
     let limit = cfg(app).cache_bytes;
@@ -516,7 +548,7 @@ async fn check_object(app: &App, p: &PageRec) -> anyhow::Result<Result<PageFile,
     if sha256_hex(&bytes) != p.sha {
         return Ok(Err(Check::Mismatch(format!("sha256 differs from the page row ({} bytes)", bytes.len()))));
     }
-    let file = match decode(&bytes) {
+    let file = match decode_blocking(bytes).await {
         Ok(f) => f,
         Err(e) => return Ok(Err(Check::Mismatch(format!("undecodable: {}", e)))),
     };

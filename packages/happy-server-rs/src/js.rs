@@ -329,20 +329,36 @@ pub fn write_value(out: &mut String, v: &Value) {
 }
 
 pub fn write_string(out: &mut String, s: &str) {
+    out.reserve(s.len() + 2);
     out.push('"');
-    for c in s.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\u{8}' => out.push_str("\\b"),
-            '\u{c}' => out.push_str("\\f"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
-            c => out.push(c),
+    let b = s.as_bytes();
+    // Runs that need no escaping are copied whole; every escaped byte is ASCII, so
+    // run boundaries are char boundaries.
+    let mut run = 0;
+    for (i, &c) in b.iter().enumerate() {
+        let esc = match c {
+            b'"' => "\\\"",
+            b'\\' => "\\\\",
+            0x08 => "\\b",
+            0x0c => "\\f",
+            b'\n' => "\\n",
+            b'\r' => "\\r",
+            b'\t' => "\\t",
+            c if c < 0x20 => "",
+            _ => continue,
+        };
+        out.push_str(&s[run..i]);
+        if esc.is_empty() {
+            const HEX: &[u8; 16] = b"0123456789abcdef";
+            out.push_str("\\u00");
+            out.push(HEX[(c >> 4) as usize] as char);
+            out.push(HEX[(c & 0xf) as usize] as char);
+        } else {
+            out.push_str(esc);
         }
+        run = i + 1;
     }
+    out.push_str(&s[run..]);
     out.push('"');
 }
 
@@ -533,6 +549,18 @@ impl<'a> Parser<'a> {
         let mut out = String::new();
         let mut pending_high: Option<u16> = None;
         loop {
+            // Copy the run up to the next quote, backslash or control character in
+            // one go (all ASCII, so the slice ends on a char boundary).
+            let start = self.i;
+            while self.i < self.b.len() && !matches!(self.b[self.i], b'"' | b'\\' | 0..=0x1f) {
+                self.i += 1;
+            }
+            if self.i > start {
+                if pending_high.take().is_some() {
+                    out.push('\u{fffd}');
+                }
+                out.push_str(&self.src[start..self.i]);
+            }
             if self.i >= self.b.len() {
                 return Err(self.err_at("Unterminated string in JSON", self.i));
             }
@@ -601,12 +629,6 @@ impl<'a> Parser<'a> {
                 }
                 continue;
             }
-            if pending_high.take().is_some() {
-                out.push('\u{fffd}');
-            }
-            let ch = self.src[self.i..].chars().next().unwrap();
-            out.push(ch);
-            self.i += ch.len_utf8();
         }
     }
 
@@ -685,6 +707,99 @@ impl<'a> Parser<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The char-by-char writer this file used before the bulk copy, as a reference.
+    fn write_string_reference(s: &str) -> String {
+        let mut out = String::from('"');
+        for c in s.chars() {
+            match c {
+                '"' => out.push_str("\\\""),
+                '\\' => out.push_str("\\\\"),
+                '\u{8}' => out.push_str("\\b"),
+                '\u{c}' => out.push_str("\\f"),
+                '\n' => out.push_str("\\n"),
+                '\r' => out.push_str("\\r"),
+                '\t' => out.push_str("\\t"),
+                c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+                c => out.push(c),
+            }
+        }
+        out.push('"');
+        out
+    }
+
+    fn quoted(s: &str) -> String {
+        let mut out = String::new();
+        write_string(&mut out, s);
+        out
+    }
+
+    /// Outputs of Node's `JSON.stringify` for the same strings.
+    #[test]
+    fn strings_serialize_like_js() {
+        for (s, want) in [
+            ("", r#""""#),
+            ("plain", r#""plain""#),
+            ("a\"b\\c", r#""a\"b\\c""#),
+            ("\u{8}\u{c}\n\r\t", r#""\b\f\n\r\t""#),
+            ("\u{0}\u{1}\u{1f}\u{7f}", "\"\\u0000\\u0001\\u001f\u{7f}\""),
+            ("é😀\u{2028}\u{2029}", "\"é😀\u{2028}\u{2029}\""),
+            ("mix \u{7} é \"q\" \\ 😀 end", r#""mix \u0007 é \"q\" \\ 😀 end""#),
+            ("\u{1e}\u{10}", r#""\u001e\u0010""#),
+        ] {
+            assert_eq!(quoted(s), want, "{:?}", s);
+        }
+        // Appends to what is already there.
+        let mut out = String::from("x:");
+        write_string(&mut out, "é\n");
+        assert_eq!(out, "x:\"é\\n\"");
+    }
+
+    /// Every string of up to three characters from an alphabet of escapes, ASCII and
+    /// multi-byte characters: the bulk writer matches the char-by-char one, and
+    /// parsing the output gives the string back.
+    #[test]
+    fn strings_round_trip_against_reference() {
+        let alphabet = ['a', '"', '\\', '\n', '\u{1}', '\u{1f}', ' ', 'é', '\u{2028}', '😀', '\u{7f}', '/'];
+        let mut cases = vec![String::new()];
+        let mut last = vec![String::new()];
+        for _ in 0..3 {
+            last = last.iter().flat_map(|p| alphabet.iter().map(move |c| format!("{}{}", p, c))).collect();
+            cases.extend(last.iter().cloned());
+        }
+        assert!(cases.len() > 1000);
+        for s in &cases {
+            let q = quoted(s);
+            assert_eq!(q, write_string_reference(s), "{:?}", s);
+            assert_eq!(parse(&q).unwrap(), Value::String(s.clone()), "{:?}", s);
+        }
+    }
+
+    /// `JSON.parse` of escapes, surrogate pairs and lone surrogates (QUIRKS deviation
+    /// 6: a lone surrogate becomes U+FFFD) around unescaped runs.
+    #[test]
+    fn strings_parse_like_js() {
+        for (src, want) in [
+            (r#""\ud83d\ude00""#, "😀"),
+            (r#""\ud83d""#, "\u{fffd}"),
+            (r#""a\ud83dx""#, "a\u{fffd}x"),
+            (r#""\ud83d\ud83d\ude00""#, "\u{fffd}😀"),
+            (r#""\ude00""#, "\u{fffd}"),
+            (r#""\ud83d\n""#, "\u{fffd}\n"),
+            (r#""é\u00e9😀\/""#, "éé😀/"),
+            (r#""x\ud83d\"""#, "x\u{fffd}\""),
+            (r#""\ud83dé😀 tail""#, "\u{fffd}é😀 tail"),
+            ("\"long run of plain text é😀 with no escapes at all\"", "long run of plain text é😀 with no escapes at all"),
+            (r#""\"\\\/\b\f\n\r\t\u0041""#, "\"\\/\u{8}\u{c}\n\r\tA"),
+        ] {
+            assert_eq!(parse(src).unwrap(), Value::String(want.into()), "{}", src);
+        }
+        // Keys go through the same path.
+        assert_eq!(stringify(&parse(r#"{"k\u00e9y\n":"v"}"#).unwrap()), r#"{"kéy\n":"v"}"#);
+        // Errors keep V8's positions (UTF-16 units) after a bulk-copied run.
+        assert_eq!(parse("\"é😀\u{1}\"").unwrap_err().message, "Bad control character in string literal in JSON at position 4 (line 1 column 5)");
+        assert_eq!(parse("\"é😀").unwrap_err().message, "Unterminated string in JSON at position 4 (line 1 column 5)");
+    }
 
     #[test]
     fn errors_match_v8_vectors() {

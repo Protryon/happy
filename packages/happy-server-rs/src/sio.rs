@@ -51,9 +51,9 @@ impl Session {
     }
 
     /// `client._packet` / `socket.packet`: dropped unless the engine is open.
-    pub(crate) fn sio_write(&mut self, text: String, atts: Vec<Vec<u8>>) {
+    pub(crate) fn sio_write(&mut self, out: crate::engine::Out) {
         if self.state == State::Open {
-            let _ = self.tx.send(crate::engine::Cmd::Emit(text, atts));
+            let _ = self.tx.send(crate::engine::Cmd::Emit(out));
         }
     }
 
@@ -116,8 +116,7 @@ impl Session {
             None if p.ty == socket::CONNECT => {
                 let auth = p.data.clone().unwrap_or_else(|| Value::Object(Map::new()));
                 if p.nsp != "/" {
-                    let (t, a) = socket::encode(socket::CONNECT_ERROR, &p.nsp, None, Some(&json!({"message": "Invalid namespace"})));
-                    self.sio_write(t, a);
+                    self.sio_write(socket::encode_out(socket::CONNECT_ERROR, &p.nsp, None, Some(&json!({"message": "Invalid namespace"}))));
                 } else {
                     self.sio.pending_connects.push(auth);
                 }
@@ -160,8 +159,7 @@ impl Session {
             }
             match self.authenticate(&auth) {
                 Err(msg) => {
-                    let (t, a) = socket::encode(socket::CONNECT_ERROR, "/", None, Some(&json!({"message": msg})));
-                    self.sio_write(t, a);
+                    self.sio_write(socket::encode_out(socket::CONNECT_ERROR, "/", None, Some(&json!({"message": msg}))));
                 }
                 Ok(ok) => self.sio_do_connect(ok, &auth),
             }
@@ -233,8 +231,7 @@ impl Session {
         });
         self.sio.socket = Some(s.clone());
         self.sio.connect_timeout_at = None;
-        let (t, at) = socket::encode(socket::CONNECT, "/", None, Some(&json!({"sid": sid})));
-        self.sio_write(t, at);
+        self.sio_write(socket::encode_out(socket::CONNECT, "/", None, Some(&json!({"sid": sid}))));
 
         // io.on("connection")
         let uid = &a.user_id;

@@ -33,6 +33,11 @@ mod writer;
 mod zod;
 
 use app::App;
+
+/// mimalloc: the server allocates many short-lived buffers on every worker thread
+/// (packets, JSON, query rows); glibc malloc fragments and contends under that.
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;

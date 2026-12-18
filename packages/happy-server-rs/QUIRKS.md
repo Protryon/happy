@@ -243,3 +243,9 @@ Differences accepted on purpose. Everything else is a bug.
 19. **`/metrics` extras.** `redis_stream_lag_ms` is exported as a constant `0` (there is
     no Redis stream). `log_lines_dropped_total` and `message_write_batch_size` (items per
     group-commit batch) exist only in the Rust server.
+20. **Send backlog limit.** engine.io queues outgoing packets without bound. The Rust
+    server disconnects a socket (reason `transport error`, the websocket dropped
+    without a close frame) when a packet arrives while more than 64 MiB
+    (`engine::MAX_QUEUED_BYTES`) is already waiting for that client, in its polling
+    buffer or websocket queue. One packet never trips it however large, and HTTP
+    responses (history pages) are not counted.

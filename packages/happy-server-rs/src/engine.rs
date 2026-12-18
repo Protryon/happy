@@ -17,14 +17,14 @@ use http::{HeaderMap, Method};
 use http_body_util::BodyExt;
 use hyper::body::Incoming;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, Notify};
 use tokio::time::Instant;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::protocol::{CloseFrame, Role, WebSocketConfig};
-use tokio_tungstenite::tungstenite::{self, Message};
+use tokio_tungstenite::tungstenite::{self, Message, Utf8Bytes};
 use tokio_tungstenite::WebSocketStream;
 
 /// `path: '/v1/updates'` (engine.io appends the slash and matches by prefix).
@@ -36,6 +36,10 @@ const UPGRADE_CHECK: Duration = Duration::from_millis(100);
 const POLL_CLOSE_TIMEOUT: Duration = Duration::from_millis(30_000);
 const WS_CLOSE_TIMEOUT: Duration = Duration::from_millis(30_000);
 pub const MAX_PAYLOAD: usize = 8 * 1024 * 1024;
+/// Bytes a client may have waiting to be sent (polling buffer or websocket
+/// queue) before another packet disconnects it. Not in engine.io, whose queues
+/// are unbounded; a single packet, however large, never trips it.
+pub const MAX_QUEUED_BYTES: usize = 64 * 1024 * 1024;
 /// engine.io's default `httpCompression.threshold`.
 const COMPRESS_THRESHOLD: usize = 1024;
 
@@ -87,10 +91,10 @@ pub enum Cmd {
     DataStart { rid: u64, binary: bool, reply: oneshot::Sender<DataStartReply> },
     /// The reply is dropped when the request was destroyed meanwhile.
     DataEnd { rid: u64, end: DataEnd, reply: oneshot::Sender<()> },
-    WsUpgrade { tid: u64, out: mpsc::UnboundedSender<WsOut>, binary: bool },
+    WsUpgrade { tid: u64, out: WsTx, binary: bool },
     Ws { tid: u64, ev: WsIn },
     /// A Socket.IO packet (text plus binary attachments) for the client.
-    Emit(String, Vec<Vec<u8>>),
+    Emit(Out),
     Shutdown,
 }
 
@@ -113,9 +117,70 @@ pub enum DataEnd {
 }
 
 pub enum WsOut {
-    Text(String),
-    Binary(Vec<u8>),
+    Text(Utf8Bytes),
+    Binary(Bytes),
     Close(Option<u16>),
+}
+
+impl WsOut {
+    fn len(&self) -> usize {
+        match self {
+            WsOut::Text(t) => t.len(),
+            WsOut::Binary(b) => b.len(),
+            WsOut::Close(_) => 0,
+        }
+    }
+}
+
+/// A websocket writer's queue, with the bytes waiting in it.
+#[derive(Clone)]
+pub struct WsTx {
+    tx: mpsc::UnboundedSender<WsOut>,
+    queued: Arc<AtomicUsize>,
+    /// Drops the connection at once, discarding what is queued.
+    kill: Arc<Notify>,
+}
+
+impl WsTx {
+    fn send(&self, m: WsOut) {
+        self.queued.fetch_add(m.len(), Ordering::Relaxed);
+        let _ = self.tx.send(m);
+    }
+
+    fn queued(&self) -> usize {
+        self.queued.load(Ordering::Relaxed)
+    }
+}
+
+/// One Socket.IO packet as the engine.io messages that carry it: the text
+/// already has its `4` prefix, and clones share the buffers, so a broadcast is
+/// encoded once for all its recipients.
+#[derive(Clone)]
+pub struct Out {
+    text: Utf8Bytes,
+    atts: Vec<Bytes>,
+}
+
+impl Out {
+    /// `text` must start with the engine.io `4`.
+    pub fn new(text: String, atts: Vec<Vec<u8>>) -> Self {
+        debug_assert!(text.starts_with('4'));
+        Out { text: text.into(), atts: atts.into_iter().map(Bytes::from).collect() }
+    }
+
+    fn len(&self) -> usize {
+        self.text.len() + self.atts.iter().map(Bytes::len).sum::<usize>()
+    }
+
+    #[cfg(test)]
+    pub fn text(&self) -> &str {
+        self.text.as_str()
+    }
+
+    #[cfg(test)]
+    pub fn atts(&self) -> &[Bytes] {
+        &self.atts
+    }
 }
 
 pub enum WsIn {
@@ -145,6 +210,10 @@ pub enum Packet {
     Ping(Option<String>),
     Pong(Option<String>),
     Message(Msg),
+    /// An encoded outgoing message, `4` included ([`Out`]).
+    Out(Utf8Bytes),
+    /// An outgoing binary attachment.
+    OutBinary(Bytes),
     Upgrade,
     Noop,
     Error,
@@ -178,6 +247,8 @@ fn encode_text(p: &Packet) -> String {
         Packet::Message(Msg::Text(t)) => format!("4{}", t),
         Packet::Message(Msg::Binary(b)) => format!("b{}", b64_encode(b)),
         Packet::Message(Msg::Empty) => "4".into(),
+        Packet::Out(t) => t.as_str().to_owned(),
+        Packet::OutBinary(b) => format!("b{}", b64_encode(b)),
         Packet::Upgrade => "5".into(),
         Packet::Noop => "6".into(),
         Packet::Error => String::new(),
@@ -701,7 +772,7 @@ fn error_code(e: &tungstenite::Error) -> Option<Option<u16>> {
 }
 
 /// Starts the reader and writer of one websocket; returns the writer's queue.
-fn spawn_ws(ws: WebSocketStream<Io>, tid: u64, actor: mpsc::UnboundedSender<Cmd>) -> mpsc::UnboundedSender<WsOut> {
+fn spawn_ws(ws: WebSocketStream<Io>, tid: u64, actor: mpsc::UnboundedSender<Cmd>) -> WsTx {
     let (mut sink, mut stream) = ws.split();
     // After a protocol error the reader hands its half over so the writer can
     // drain the socket like `ws` does: the peer then reads the close frame
@@ -731,30 +802,44 @@ fn spawn_ws(ws: WebSocketStream<Io>, tid: u64, actor: mpsc::UnboundedSender<Cmd>
         }
     });
     let (tx, mut rx) = mpsc::unbounded_channel::<WsOut>();
+    let out = WsTx { tx, queued: Arc::new(AtomicUsize::new(0)), kill: Arc::new(Notify::new()) };
+    let (queued, kill) = (out.queued.clone(), out.kill.clone());
     tokio::spawn(async move {
-        let mut closing = false;
-        'outer: while let Some(first) = rx.recv().await {
-            let mut next = Some(first);
-            while let Some(m) = next.take() {
-                let msg = match m {
-                    WsOut::Text(s) => Message::text(s),
-                    WsOut::Binary(b) => Message::binary(b),
-                    WsOut::Close(code) => {
-                        let frame = code.map(|c| CloseFrame { code: CloseCode::from(c), reason: "".into() });
-                        let _ = sink.send(Message::Close(frame)).await;
-                        closing = true;
+        let write = async move {
+            let mut closing = false;
+            'outer: while let Some(first) = rx.recv().await {
+                let mut next = Some(first);
+                while let Some(m) = next.take() {
+                    let n = m.len();
+                    let msg = match m {
+                        WsOut::Text(s) => Message::text(s),
+                        WsOut::Binary(b) => Message::binary(b),
+                        WsOut::Close(code) => {
+                            let frame = code.map(|c| CloseFrame { code: CloseCode::from(c), reason: "".into() });
+                            let _ = sink.send(Message::Close(frame)).await;
+                            closing = true;
+                            break 'outer;
+                        }
+                    };
+                    if sink.feed(msg).await.is_err() {
                         break 'outer;
                     }
-                };
-                if sink.feed(msg).await.is_err() {
-                    break 'outer;
+                    queued.fetch_sub(n, Ordering::Relaxed);
+                    next = rx.try_recv().ok();
                 }
-                next = rx.try_recv().ok();
+                if sink.flush().await.is_err() {
+                    break;
+                }
             }
-            if sink.flush().await.is_err() {
-                break;
+            (closing, sink)
+        };
+        let (closing, sink) = tokio::select! {
+            r = write => r,
+            _ = kill.notified() => {
+                reader.abort();
+                return;
             }
-        }
+        };
         if !closing {
             reader.abort();
             return;
@@ -786,7 +871,7 @@ fn spawn_ws(ws: WebSocketStream<Io>, tid: u64, actor: mpsc::UnboundedSender<Cmd>
             abort.abort();
         }
     });
-    tx
+    out
 }
 
 // ---------------------------------------------------------------------------
@@ -827,7 +912,7 @@ struct Polling {
 
 struct Ws {
     tid: u64,
-    out: mpsc::UnboundedSender<WsOut>,
+    out: WsTx,
     /// Binary frames unless the request asked for `b64`.
     binary: bool,
     state: TState,
@@ -841,7 +926,7 @@ enum Transport {
 
 struct Upgrade {
     tid: u64,
-    out: mpsc::UnboundedSender<WsOut>,
+    out: WsTx,
     binary: bool,
     timeout_at: Instant,
     check_at: Option<Instant>,
@@ -857,6 +942,8 @@ pub(crate) struct Session {
     upgrade: Option<Upgrade>,
     upgraded: bool,
     write_buf: Vec<Packet>,
+    /// Bytes of emitted packets in `write_buf`.
+    write_buf_bytes: usize,
     close_on_drain: bool,
     ping_interval_at: Option<Instant>,
     ping_timeout_at: Option<Instant>,
@@ -874,7 +961,7 @@ fn start_session(
     app: &Arc<App>,
     tx: mpsc::UnboundedSender<Cmd>,
     rx: mpsc::UnboundedReceiver<Cmd>,
-    ws: Option<(u64, mpsc::UnboundedSender<WsOut>)>,
+    ws: Option<(u64, WsTx)>,
     b64: bool,
     jsonp: Option<&str>,
     headers: &HeaderMap,
@@ -905,6 +992,7 @@ fn start_session(
         upgrade: None,
         upgraded: false,
         write_buf: Vec::new(),
+        write_buf_bytes: 0,
         close_on_drain: false,
         ping_interval_at: None,
         ping_timeout_at: None,
@@ -999,7 +1087,7 @@ impl Session {
         if let Some(u) = &mut self.upgrade {
             if u.timeout_at <= now {
                 let u = self.upgrade.take().unwrap();
-                let _ = u.out.send(WsOut::Close(None));
+                u.out.send(WsOut::Close(None));
             } else if u.check_at.is_some_and(|t| t <= now) {
                 u.check_at = Some(now + UPGRADE_CHECK);
                 if matches!(&self.transport, Transport::Polling(p) if p.pending.is_some()) {
@@ -1066,7 +1154,7 @@ impl Session {
             }
             Cmd::WsUpgrade { tid, out, binary } => {
                 if self.upgrade.is_some() || self.upgraded {
-                    let _ = out.send(WsOut::Close(None));
+                    out.send(WsOut::Close(None));
                 } else {
                     self.upgrade = Some(Upgrade { tid, out, binary, timeout_at: Instant::now() + UPGRADE_TIMEOUT, check_at: None });
                 }
@@ -1078,11 +1166,16 @@ impl Session {
                     self.on_ws(ev);
                 }
             }
-            Cmd::Emit(text, atts) => {
+            Cmd::Emit(out) => {
                 if self.state == State::Open {
-                    self.write_buf.push(Packet::Message(Msg::Text(text)));
-                    for a in atts {
-                        self.write_buf.push(Packet::Message(Msg::Binary(a)));
+                    if self.backlog() > MAX_QUEUED_BYTES {
+                        self.overflow();
+                        return;
+                    }
+                    self.write_buf_bytes += out.len();
+                    self.write_buf.push(Packet::Out(out.text));
+                    for a in out.atts {
+                        self.write_buf.push(Packet::OutBinary(a));
                     }
                     self.flush();
                 }
@@ -1107,6 +1200,25 @@ impl Session {
         }
     }
 
+    /// Bytes waiting to reach the client.
+    fn backlog(&self) -> usize {
+        let ws = match &self.transport {
+            Transport::Ws(w) => w.out.queued(),
+            Transport::Polling(_) => 0,
+        };
+        self.write_buf_bytes + ws
+    }
+
+    /// The client reads slower than it is sent to: drop it rather than buffer
+    /// without bound.
+    fn overflow(&mut self) {
+        tracing::warn!(sid = %self.id, backlog = self.backlog(), "socket send backlog over limit, disconnecting");
+        if let Transport::Ws(w) = &self.transport {
+            w.out.kill.notify_one();
+        }
+        self.on_close("transport error");
+    }
+
     fn writable(&self) -> bool {
         match &self.transport {
             Transport::Polling(p) => p.pending.is_some(),
@@ -1117,6 +1229,7 @@ impl Session {
     fn flush(&mut self) {
         if self.state != State::Closed && self.writable() && !self.write_buf.is_empty() {
             let buf = std::mem::take(&mut self.write_buf);
+            self.write_buf_bytes = 0;
             self.transport_send(buf, true);
             if self.close_on_drain {
                 self.close_on_drain = false;
@@ -1146,9 +1259,10 @@ impl Session {
         self.ping_interval_at = None;
         self.ping_timeout_at = None;
         self.write_buf.clear();
+        self.write_buf_bytes = 0;
         self.clear_transport();
         if let Some(u) = self.upgrade.take() {
-            let _ = u.out.send(WsOut::Close(None));
+            u.out.send(WsOut::Close(None));
         }
         self.app.engine.sessions.remove(&self.id);
         self.sio_onclose(reason);
@@ -1182,10 +1296,11 @@ impl Session {
         if let Transport::Ws(w) = &self.transport {
             for p in packets {
                 let m = match p {
-                    Packet::Message(Msg::Binary(b)) if w.binary => WsOut::Binary(b),
-                    other => WsOut::Text(encode_text(&other)),
+                    Packet::Out(t) => WsOut::Text(t),
+                    Packet::OutBinary(b) if w.binary => WsOut::Binary(b),
+                    other => WsOut::Text(encode_text(&other).into()),
                 };
-                let _ = w.out.send(m);
+                w.out.send(m);
             }
             return;
         }
@@ -1196,7 +1311,16 @@ impl Session {
             self.poll_close_done(cb);
         }
         let compress = compress && packets.iter().any(|p| !matches!(p, Packet::Noop | Packet::Close));
-        let mut payload = packets.iter().map(encode_text).collect::<Vec<_>>().join("\u{1e}");
+        let mut payload = String::with_capacity(packets.iter().map(|p| if let Packet::Out(t) = p { t.len() + 1 } else { 16 }).sum());
+        for (i, p) in packets.iter().enumerate() {
+            if i > 0 {
+                payload.push('\u{1e}');
+            }
+            match p {
+                Packet::Out(t) => payload.push_str(t),
+                other => payload.push_str(&encode_text(other)),
+            }
+        }
         if let Transport::Polling(Polling { jsonp: Some(head), .. }) = &self.transport {
             // Valid JavaScript, not just JSON.
             let js = crate::js::stringify(&serde_json::Value::String(payload)).replace('\u{2028}', "\\u2028").replace('\u{2029}', "\\u2029");
@@ -1227,7 +1351,7 @@ impl Session {
                     return;
                 }
                 w.state = TState::Closing;
-                let _ = w.out.send(WsOut::Close(None));
+                w.out.send(WsOut::Close(None));
                 if let CloseCb::ForcedClose = cb {
                     self.on_close("forced close");
                 }
@@ -1309,7 +1433,7 @@ impl Session {
             WsIn::Error(code) => {
                 let Transport::Ws(w) = &mut self.transport else { return };
                 if w.state == TState::Open {
-                    let _ = w.out.send(WsOut::Close(code));
+                    w.out.send(WsOut::Close(code));
                     w.state = TState::Closing;
                 }
                 self.on_close("transport error");
@@ -1327,7 +1451,7 @@ impl Session {
             }
             WsIn::Error(code) => {
                 if let Some(u) = self.upgrade.take() {
-                    let _ = u.out.send(WsOut::Close(code));
+                    u.out.send(WsOut::Close(code));
                 }
                 return;
             }
@@ -1335,7 +1459,7 @@ impl Session {
         match packet {
             Packet::Ping(Some(d)) if d == "probe" => {
                 let u = self.upgrade.as_mut().unwrap();
-                let _ = u.out.send(WsOut::Text("3probe".into()));
+                u.out.send(WsOut::Text(Utf8Bytes::from_static("3probe")));
                 u.check_at = Some(Instant::now() + UPGRADE_CHECK);
             }
             Packet::Upgrade if self.state != State::Closed => {
@@ -1354,7 +1478,7 @@ impl Session {
             }
             _ => {
                 if let Some(u) = self.upgrade.take() {
-                    let _ = u.out.send(WsOut::Close(None));
+                    u.out.send(WsOut::Close(None));
                 }
             }
         }

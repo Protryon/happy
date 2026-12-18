@@ -186,33 +186,45 @@ impl ActivityCache {
                 machines.push((e.key().clone(), ts, e.user_id.clone()));
             }
         }
+        // One statement per table (not one per row): a burst of heartbeats must not
+        // take the whole pool. Rows that are gone leave the count short, which the
+        // TS server's `Promise.all` of Prisma `update`s reports as P2025.
         if !sessions.is_empty() {
-            let now = crate::db::now();
-            let futs = sessions.iter().map(|(id, ts)| {
-                sqlx::query(r#"UPDATE "Session" SET "lastActiveAt" = $1, "active" = true, "updatedAt" = $2 WHERE "id" = $3"#)
-                    .bind(ms_to_naive(*ts))
-                    .bind(now)
-                    .bind(id)
-                    .execute(&self.pool)
-            });
-            let results = futures_util::future::join_all(futs).await;
-            match first_failure(results.into_iter().map(|r| r.map(|r| r.rows_affected()))) {
+            let (ids, ts): (Vec<String>, Vec<_>) = sessions.iter().map(|(id, t)| (id.clone(), ms_to_naive(*t))).unzip();
+            let r = sqlx::query(
+                r#"UPDATE "Session" s SET "lastActiveAt" = u.ts, "active" = true, "updatedAt" = $3
+                   FROM UNNEST($1::text[], $2::timestamp[]) AS u(id, ts) WHERE s."id" = u.id"#,
+            )
+            .bind(&ids)
+            .bind(&ts)
+            .bind(crate::db::now())
+            .execute(&self.pool)
+            .await;
+            match flush_result(r, ids.len()) {
                 None => tracing::info!(module = "session-cache", "Flushed {} session updates", sessions.len()),
                 Some(e) => tracing::error!(module = "session-cache", "Error updating sessions: {}", e),
             }
         }
         if !machines.is_empty() {
-            let now = crate::db::now();
-            let futs = machines.iter().map(|(id, ts, uid)| {
-                sqlx::query(r#"UPDATE "Machine" SET "lastActiveAt" = $1, "active" = true, "updatedAt" = $2 WHERE "accountId" = $3 AND "id" = $4"#)
-                    .bind(ms_to_naive(*ts))
-                    .bind(now)
-                    .bind(uid)
-                    .bind(id)
-                    .execute(&self.pool)
-            });
-            let results = futures_util::future::join_all(futs).await;
-            match first_failure(results.into_iter().map(|r| r.map(|r| r.rows_affected()))) {
+            let mut ids = Vec::with_capacity(machines.len());
+            let mut ts = Vec::with_capacity(machines.len());
+            let mut uids = Vec::with_capacity(machines.len());
+            for (id, t, uid) in &machines {
+                ids.push(id.clone());
+                ts.push(ms_to_naive(*t));
+                uids.push(uid.clone());
+            }
+            let r = sqlx::query(
+                r#"UPDATE "Machine" m SET "lastActiveAt" = u.ts, "active" = true, "updatedAt" = $4
+                   FROM UNNEST($1::text[], $2::timestamp[], $3::text[]) AS u(id, ts, uid) WHERE m."accountId" = u.uid AND m."id" = u.id"#,
+            )
+            .bind(&ids)
+            .bind(&ts)
+            .bind(&uids)
+            .bind(crate::db::now())
+            .execute(&self.pool)
+            .await;
+            match flush_result(r, ids.len()) {
                 None => tracing::info!(module = "session-cache", "Flushed {} machine updates", machines.len()),
                 Some(e) => tracing::error!(module = "session-cache", "Error updating machines: {}", e),
             }
@@ -227,14 +239,12 @@ impl ActivityCache {
     }
 }
 
-/// Prisma `update` throws when the row is gone (P2025), failing the `Promise.all`.
-fn first_failure(results: impl Iterator<Item = Result<u64, sqlx::Error>>) -> Option<String> {
-    for r in results {
-        match r {
-            Err(e) => return Some(e.to_string()),
-            Ok(0) => return Some(crate::db::RecordNotFound.to_string()),
-            Ok(_) => {}
-        }
+/// Prisma `update` throws when the row is gone (P2025), failing the `Promise.all`;
+/// the other rows are still written.
+fn flush_result(r: Result<sqlx::postgres::PgQueryResult, sqlx::Error>, expected: usize) -> Option<String> {
+    match r {
+        Err(e) => Some(e.to_string()),
+        Ok(r) if (r.rows_affected() as usize) < expected => Some(crate::db::RecordNotFound.to_string()),
+        Ok(_) => None,
     }
-    None
 }

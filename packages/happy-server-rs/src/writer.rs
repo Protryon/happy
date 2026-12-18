@@ -20,7 +20,6 @@ use crate::app::App;
 use crate::db;
 use crate::events::{new_message_update, Filter};
 use crate::history;
-use crate::models::Message;
 use crate::routes::sessions::{find_session, message_from_row, owns_session, MESSAGE_COLS};
 use crate::util::{cuid, naive_to_ms};
 use chrono::NaiveDateTime;
@@ -42,6 +41,9 @@ pub struct SocketMessage {
     pub local_id: Option<String>,
     /// `{"t":"encrypted","c":…}` as JSON text.
     pub content: String,
+    /// The same content as it reads back from jsonb (`socket::stored_content`),
+    /// for the `new-message` update.
+    pub stored: Value,
     /// Fires once the message is written (or dropped) and its update sent.
     pub done: oneshot::Sender<()>,
 }
@@ -118,8 +120,15 @@ struct NewRow {
     id: String,
     local_id: Option<String>,
     slot: i32,
-    content: String,
+    content: Content,
     at: NaiveDateTime,
+}
+
+/// A row's content text: a socket item's own (borrowed at bind time, not copied),
+/// or built for a v3 message.
+enum Content {
+    Item(usize),
+    Built(String),
 }
 
 /// A stored message as `POST /v3` reports it.
@@ -185,8 +194,6 @@ async fn process(app: &Arc<App>, sid: &str, items: Vec<Item>) {
 struct Written {
     plans: Vec<Plan>,
     rows: Vec<NewRow>,
-    /// Inserted rows by index into `rows`.
-    stored: Vec<Option<Message>>,
     session_base: i32,
     user_base: i32,
 }
@@ -250,7 +257,7 @@ async fn write(app: &Arc<App>, sid: &str, items: &[Item]) -> anyhow::Result<Writ
     let (mut slots, mut user_slots) = (0i32, 0i32);
     let mut rows: Vec<NewRow> = Vec::new();
     let mut plans: Vec<Plan> = Vec::new();
-    for item in items {
+    for (index, item) in items.iter().enumerate() {
         let user = match item {
             Item::Socket(m) => &m.user_id,
             Item::V3(v) => &v.user_id,
@@ -268,7 +275,7 @@ async fn write(app: &Arc<App>, sid: &str, items: &[Item]) -> anyhow::Result<Writ
                 let row = if dup {
                     None
                 } else {
-                    rows.push(NewRow { id: cuid(), local_id: m.local_id.clone(), slot: slots, content: m.content.clone(), at: db::now() });
+                    rows.push(NewRow { id: cuid(), local_id: m.local_id.clone(), slot: slots, content: Content::Item(index), at: db::now() });
                     if let Some(l) = &m.local_id {
                         known.insert(l.clone(), Known::Batch(rows.len() - 1));
                     }
@@ -285,7 +292,7 @@ async fn write(app: &Arc<App>, sid: &str, items: &[Item]) -> anyhow::Result<Writ
                         continue;
                     }
                     slots += 1;
-                    rows.push(NewRow { id: cuid(), local_id: Some(l.clone()), slot: slots, content: json!({"t": "encrypted", "c": c}).to_string(), at });
+                    rows.push(NewRow { id: cuid(), local_id: Some(l.clone()), slot: slots, content: Content::Built(json!({"t": "encrypted", "c": c}).to_string()), at });
                     created.push(rows.len() - 1);
                 }
                 for &i in &created {
@@ -305,13 +312,25 @@ async fn write(app: &Arc<App>, sid: &str, items: &[Item]) -> anyhow::Result<Writ
         }
     }
     if slots == 0 {
-        return Ok(Written { plans, rows, stored: vec![], session_base: 0, user_base: 0 });
+        return Ok(Written { plans, rows, session_base: 0, user_base: 0 });
     }
 
     // Round trip 2, one atomic statement. `s` runs first (both others read it),
-    // so the Session row is locked before the Account row.
+    // so the Session row is locked before the Account row. Nothing is read back:
+    // each row's seq and timestamps are known here, and a socket message's
+    // content as jsonb renders it was built by its handler.
     let now = db::now();
-    let r = sqlx::query(&format!(
+    let content: Vec<&str> = rows
+        .iter()
+        .map(|r| match &r.content {
+            Content::Built(c) => c.as_str(),
+            Content::Item(i) => match &items[*i] {
+                Item::Socket(m) => m.content.as_str(),
+                Item::V3(_) => unreachable!("socket row from a v3 item"),
+            },
+        })
+        .collect();
+    let r = sqlx::query(
         r#"WITH s AS (
                UPDATE "Session" SET "seq" = "seq" + $2, "updatedAt" = $3 WHERE "id" = $1 RETURNING "seq"
            ), a AS (
@@ -321,10 +340,10 @@ async fn write(app: &Arc<App>, sid: &str, items: &[Item]) -> anyhow::Result<Writ
                INSERT INTO "SessionMessage" ("id","sessionId","localId","seq","content","createdAt","updatedAt")
                SELECT t.id, $1, t.lid, s."seq" - $2 + t.slot, t.content::jsonb, t.at, t.at
                FROM s CROSS JOIN UNNEST($6::text[], $7::text[], $8::int4[], $9::text[], $10::timestamp[]) AS t(id, lid, slot, content, at)
-               RETURNING {MESSAGE_COLS}
+               RETURNING 1
            )
-           SELECT (SELECT "seq" FROM s) AS "sessionEnd", (SELECT "seq" FROM a) AS "userEnd", ins.* FROM (SELECT 1) AS one LEFT JOIN ins ON true"#
-    ))
+           SELECT (SELECT "seq" FROM s) AS "sessionEnd", (SELECT "seq" FROM a) AS "userEnd", (SELECT count(*) FROM ins) AS "inserted""#,
+    )
     .bind(sid)
     .bind(slots)
     .bind(now)
@@ -333,42 +352,34 @@ async fn write(app: &Arc<App>, sid: &str, items: &[Item]) -> anyhow::Result<Writ
     .bind(rows.iter().map(|r| r.id.clone()).collect::<Vec<_>>())
     .bind(rows.iter().map(|r| r.local_id.clone()).collect::<Vec<_>>())
     .bind(rows.iter().map(|r| r.slot).collect::<Vec<_>>())
-    .bind(rows.iter().map(|r| r.content.clone()).collect::<Vec<_>>())
+    .bind(&content)
     .bind(rows.iter().map(|r| r.at).collect::<Vec<_>>())
-    .fetch_all(&app.pool)
+    .fetch_one(&app.pool)
     .await?;
-    let session_end: Option<i32> = r.first().and_then(|x| x.get("sessionEnd"));
+    let session_end: Option<i32> = r.get("sessionEnd");
     let Some(session_end) = session_end else {
         // The session went away after the read; nothing was written.
         return Err(db::RecordNotFound.into());
     };
-    let user_end: Option<i32> = r.first().and_then(|x| x.get("userEnd"));
+    let user_end: Option<i32> = r.get("userEnd");
     if user_slots > 0 && user_end.is_none() {
         // Committed without user seqs: only possible without the Account row (FK).
         anyhow::bail!("account {:?} not found for session {}", owner, sid);
     }
-    let mut by_id: HashMap<String, Message> = r
-        .iter()
-        .filter(|x| x.try_get::<Option<String>, _>("id").ok().flatten().is_some())
-        .map(|x| {
-            let m = message_from_row(x);
-            (m.id.clone(), m)
-        })
-        .collect();
-    let stored = rows.iter().map(|row| by_id.remove(&row.id)).collect();
-    Ok(Written { plans, rows, stored, session_base: session_end - slots, user_base: user_end.unwrap_or(0) - user_slots })
+    let inserted: i64 = r.get("inserted");
+    if inserted != rows.len() as i64 {
+        // Committed, so not replayable: report it (cannot happen, the insert is all or nothing).
+        tracing::error!(module = "message-writer", "batch for {} inserted {} of {} rows", sid, inserted, rows.len());
+    }
+    Ok(Written { plans, rows, session_base: session_end - slots, user_base: user_end.unwrap_or(0) - user_slots })
 }
 
 fn dispatch(app: &Arc<App>, sid: &str, items: Vec<Item>, w: Written) {
+    // Inserted with `createdAt = updatedAt = at` (millisecond precision, like the column).
     let sent = |i: usize| -> Sent {
-        match &w.stored[i] {
-            Some(m) => Sent { id: m.id.clone(), seq: m.seq, local_id: m.local_id.clone(), created_at: m.created_at, updated_at: m.updated_at },
-            None => {
-                let r = &w.rows[i];
-                let ms = naive_to_ms(r.at);
-                Sent { id: r.id.clone(), seq: w.session_base + r.slot, local_id: r.local_id.clone(), created_at: ms, updated_at: ms }
-            }
-        }
+        let r = &w.rows[i];
+        let ms = naive_to_ms(r.at);
+        Sent { id: r.id.clone(), seq: w.session_base + r.slot, local_id: r.local_id.clone(), created_at: ms, updated_at: ms }
     };
     for (item, plan) in items.into_iter().zip(w.plans.iter()) {
         match (item, plan) {
@@ -379,8 +390,18 @@ fn dispatch(app: &Arc<App>, sid: &str, items: Vec<Item>, w: Written) {
                 let _ = v.reply.send(Ok(V3Outcome::NotFound));
             }
             (Item::Socket(m), Plan::Socket { user_slot, row }) => {
-                if let Some(Some(msg)) = row.map(|i| &w.stored[i]) {
-                    let payload = new_message_update(&msg.json(), sid, w.user_base + user_slot);
+                if let Some(i) = *row {
+                    let s = sent(i);
+                    // `Message::json` order: the TS handler sends Prisma's row.
+                    let mut msg = serde_json::Map::with_capacity(6);
+                    msg.insert("id".into(), Value::String(s.id));
+                    msg.insert("seq".into(), json!(s.seq));
+                    msg.insert("content".into(), m.stored);
+                    msg.insert("localId".into(), json!(s.local_id));
+                    msg.insert("createdAt".into(), json!(s.created_at));
+                    msg.insert("updatedAt".into(), json!(s.updated_at));
+                    let msg = Value::Object(msg);
+                    let payload = new_message_update(msg, sid, w.user_base + user_slot);
                     app.hub.emit_update(&m.user_id, payload, Filter::Session(sid), Some(&m.socket_id));
                 }
                 let _ = m.done.send(());
@@ -398,7 +419,7 @@ fn dispatch(app: &Arc<App>, sid: &str, items: Vec<Item>, w: Written) {
                         "createdAt": s.created_at,
                         "updatedAt": s.updated_at,
                     });
-                    app.hub.emit_update(&v.user_id, new_message_update(&msg, sid, w.user_base + user_slot), Filter::Session(sid), None);
+                    app.hub.emit_update(&v.user_id, new_message_update(msg, sid, w.user_base + user_slot), Filter::Session(sid), None);
                 }
                 let mut all: Vec<Sent> = existing
                     .iter()
@@ -455,7 +476,7 @@ async fn socket_single(app: &Arc<App>, sid: &str, m: SocketMessage) {
         .fetch_one(&app.pool)
         .await?;
         let msg = message_from_row(&row);
-        app.hub.emit_update(&m.user_id, new_message_update(&msg.json(), sid, upd_seq), Filter::Session(sid), Some(&m.socket_id));
+        app.hub.emit_update(&m.user_id, new_message_update(msg.json(), sid, upd_seq), Filter::Session(sid), Some(&m.socket_id));
         Ok(())
     }
     .await;
@@ -562,7 +583,7 @@ async fn v3_single(app: &Arc<App>, sid: &str, uid: &str, unique: &[(String, Stri
                 "createdAt": m.created_at,
                 "updatedAt": m.updated_at,
             });
-            app.hub.emit_update(uid, new_message_update(&msg, sid, first + i as i32), Filter::Session(sid), None);
+            app.hub.emit_update(uid, new_message_update(msg, sid, first + i as i32), Filter::Session(sid), None);
         }
     }
     let mut all: Vec<&Sent> = existing.iter().chain(created.iter()).collect();

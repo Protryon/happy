@@ -122,8 +122,7 @@ pub async fn call(app: Arc<App>, s: Arc<SocketHandle>, args: Args) {
         if let Some(p) = params {
             req.insert("params".into(), p.clone());
         }
-        let (t, a) = socket::encode(socket::EVENT, "/", Some(id as f64), Some(&json!(["rpc-request", Value::Object(req)])));
-        target.send_packet(t, a);
+        target.send_packet(socket::encode_out(socket::EVENT, "/", Some(id as f64), Some(&json!(["rpc-request", Value::Object(req)]))));
     }
     let ack = async {
         if !delivered {
