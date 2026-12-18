@@ -219,7 +219,7 @@ export class ApiSessionClient extends EventEmitter {
     private reconnectTimeout: NodeJS.Timeout | null = null;
     private closed = false;
     private ignoreArchiveSignal = false;
-    private skipInitialMessages = false;
+    private resumeSnapshot?: { firstLiveSeq: number; needsSync: boolean };
     private claudeSessionProtocolState: ClaudeSessionProtocolState = {
         currentTurnId: null,
         uuidToProviderSubagent: new Map<string, string>(),
@@ -334,6 +334,11 @@ export class ApiSessionClient extends EventEmitter {
 
                 if (data.body.t === 'new-message') {
                     const messageSeq = data.body.message?.seq;
+                    if (this.resumeSnapshot && Number.isSafeInteger(messageSeq) && messageSeq > 0) {
+                        // The tail lookup may already include this live message.
+                        this.resumeSnapshot.firstLiveSeq = Math.min(this.resumeSnapshot.firstLiveSeq, messageSeq);
+                        return;
+                    }
                     if (typeof messageSeq !== 'number' || messageSeq !== this.lastReceivedSeq + 1 || data.body.message.content.t !== 'encrypted') {
                         this.receiveSync.invalidate();
                         return;
@@ -603,11 +608,10 @@ export class ApiSessionClient extends EventEmitter {
     }
 
     private async fetchMessages() {
-        // On reconnect, skip processing existing messages — just advance the cursor
-        const skipRouting = this.skipInitialMessages;
-        if (skipRouting) {
-            this.skipInitialMessages = false;
-            logger.debug('[API] Reconnect mode: skipping existing messages, advancing lastReceivedSeq');
+        // A socket connect can race the initial resume lookup.
+        if (this.resumeSnapshot) {
+            this.resumeSnapshot.needsSync = true;
+            return;
         }
 
         let afterSeq = this.lastReceivedSeq;
@@ -632,7 +636,8 @@ export class ApiSessionClient extends EventEmitter {
                     maxSeq = message.seq;
                 }
 
-                if (skipRouting) continue;
+                // A live socket delivery can overtake this HTTP response.
+                if (message.seq <= this.lastReceivedSeq) continue;
 
                 if (message.content?.t !== 'encrypted') {
                     continue;
@@ -956,24 +961,35 @@ export class ApiSessionClient extends EventEmitter {
     }
 
     /**
-     * Reconnect mode: treat everything already in the session's log as read.
-     * Resolves once the cursor has been advanced past it (or after
-     * [SKIP_EXISTING_TIMEOUT_MS], so an unreachable server cannot hold up
-     * startup). Callers report to the daemon only after this resolves: the app
-     * sends the message that triggered a resume as soon as the daemon says the
-     * session is up, and that message must land after the skipped range.
+     * Set the resume boundary before reporting readiness to the daemon. The
+     * persisted seq can be stale. Walking forward until hasMore is false can
+     * consume the very prompt that triggered the resume on a busy session.
      */
     async skipExistingMessages(): Promise<void> {
-        this.skipInitialMessages = true;
-        let timer: NodeJS.Timeout | undefined;
-        await Promise.race([
-            this.receiveSync.invalidateAndAwait(),
-            new Promise<void>((resolve) => { timer = setTimeout(resolve, ApiSessionClient.SKIP_EXISTING_TIMEOUT_MS); }),
-        ]);
-        clearTimeout(timer);
+        const snapshot = { firstLiveSeq: Infinity, needsSync: false };
+        this.resumeSnapshot = snapshot;
+        try {
+            const { data } = await axios.get<V3GetSessionMessagesResponse>(
+                `${configuration.serverUrl}/v3/sessions/${encodeURIComponent(this.sessionId)}/messages`,
+                {
+                    // v3 backward pagination is descending and accepts signed INT4.
+                    params: { before_seq: 2_147_483_647, limit: 1 },
+                    headers: this.authHeaders(),
+                    timeout: 5_000,
+                }
+            );
+            const tail = data.messages.length === 0 ? 0 : data.messages[0].seq;
+            if (!Number.isSafeInteger(tail) || tail < 0) throw new Error('Invalid session message cursor');
+            this.lastReceivedSeq = Math.max(this.lastReceivedSeq, Math.min(tail, snapshot.firstLiveSeq - 1));
+        } catch (error) {
+            // Never advertise readiness with an unknown boundary or replay old prompts.
+            await this.close();
+            throw error;
+        } finally {
+            this.resumeSnapshot = undefined;
+        }
+        if (snapshot.needsSync || Number.isFinite(snapshot.firstLiveSeq)) this.receiveSync.invalidate();
     }
-
-    private static readonly SKIP_EXISTING_TIMEOUT_MS = 5_000;
 
     updateMetadata(handler: (metadata: Metadata) => Metadata) {
         this.metadataLock.inLock(async () => {

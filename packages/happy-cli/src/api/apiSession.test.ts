@@ -878,7 +878,7 @@ describe('ApiSessionClient v3 messages API migration', () => {
             updatedAt: 1000,
         });
 
-        mockAxiosGet.mockResolvedValueOnce({ data: { messages: [message(1, 'old'), message(2, 'old too')], hasMore: false } });
+        mockAxiosGet.mockResolvedValueOnce({ data: { messages: [message(2, 'old too')], hasMore: true } });
         await client.skipExistingMessages();
 
         expect((client as any).lastReceivedSeq).toBe(2);
@@ -890,6 +890,62 @@ describe('ApiSessionClient v3 messages API migration', () => {
         expect(mockAxiosGet.mock.calls[1][1].params).toEqual({ after_seq: 2, limit: 100 });
         expect(onUserMessage).toHaveBeenCalledTimes(1);
         expect(onUserMessage).toHaveBeenCalledWith({ role: 'user', content: { type: 'text', text: 'sent after resume' } });
+    });
+
+    it('resumes a large log in one request and delivers the next socket prompt', async () => {
+        const client = new ApiSessionClient('fake-token', session);
+        const onUserMessage = vi.fn();
+        client.onUserMessage(onUserMessage);
+        mockAxiosGet.mockResolvedValueOnce({ data: { messages: [{ seq: 440295 }], hasMore: true } });
+        await client.skipExistingMessages();
+        expect(mockAxiosGet).toHaveBeenCalledTimes(1);
+        expect(mockAxiosGet.mock.calls[0][1].params).toEqual({ before_seq: 2147483647, limit: 1 });
+        const prompt = { role: 'user', content: { type: 'text', text: 'status?' } };
+        emitSocketEvent('update', createNewMessageUpdate(440296, encryptContent(session, prompt)));
+        expect(onUserMessage).toHaveBeenCalledExactlyOnceWith(prompt);
+    });
+
+    it('preserves live prompts included in the resume snapshot and deduplicates overlapping deliveries', async () => {
+        const client = new ApiSessionClient('fake-token', session);
+        const onUserMessage = vi.fn();
+        client.onUserMessage(onUserMessage);
+        const prompt = { role: 'user', content: { type: 'text', text: 'status?' } };
+        const update = createNewMessageUpdate(440296, encryptContent(session, prompt));
+        if (update.body.t !== 'new-message') throw new Error('Expected message');
+        const page = { data: { messages: [update.body.message], hasMore: false } };
+        mockAxiosGet.mockResolvedValueOnce(page).mockImplementationOnce(async () => {
+            emitSocketEvent('update', update);
+            return page;
+        });
+        const resume = client.skipExistingMessages();
+        emitSocketEvent('update', update);
+        await resume;
+        expect(mockAxiosGet.mock.calls[1][1].params.after_seq).toBe(440295);
+        expect(onUserMessage).toHaveBeenCalledExactlyOnceWith(prompt);
+    });
+
+    it('catches up from an empty snapshot when the socket connects during lookup', async () => {
+        const client = new ApiSessionClient('fake-token', session);
+        const onUserMessage = vi.fn();
+        client.onUserMessage(onUserMessage);
+        const prompt = { role: 'user', content: { type: 'text', text: 'first' } };
+        const update = createNewMessageUpdate(1, encryptContent(session, prompt));
+        if (update.body.t !== 'new-message') throw new Error('Expected message');
+        mockAxiosGet.mockResolvedValueOnce({ data: { messages: [], hasMore: false } })
+            .mockResolvedValueOnce({ data: { messages: [update.body.message], hasMore: false } });
+        const resume = client.skipExistingMessages();
+        emitSocketEvent('connect');
+        await resume;
+        await waitForCheck(() => expect(onUserMessage).toHaveBeenCalledExactlyOnceWith(prompt));
+        expect(mockAxiosGet.mock.calls[1][1].params.after_seq).toBe(0);
+    });
+
+    it('fails resume on a tail lookup timeout without replaying the log', async () => {
+        const client = new ApiSessionClient('fake-token', session);
+        mockAxiosGet.mockRejectedValueOnce(new Error('timeout'));
+        await expect(client.skipExistingMessages()).rejects.toThrow('timeout');
+        expect(mockSocket.close).toHaveBeenCalledOnce();
+        expect(mockAxiosGet).toHaveBeenCalledTimes(1);
     });
 
     it('fetchMessages uses incremental cursor and paginates while hasMore is true', async () => {
