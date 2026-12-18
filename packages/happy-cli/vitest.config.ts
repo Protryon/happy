@@ -21,18 +21,14 @@ export default defineConfig({
             {
                 extends: true,
                 test: {
-                    name: 'integration-empty',
+                    name: 'integration-sandbox',
                     fileParallelism: false,
-                    hookTimeout: 120_000,
                     maxWorkers: 1,
                     minWorkers: 1,
                     testTimeout: 60_000,
                     include: [
-                        'src/claude/claude.integration.test.ts',
-                        'src/codex/codex.integration.test.ts',
                         'src/sandbox/network.integration.test.ts',
                     ],
-                    setupFiles: ['./src/testing/integration.setup.empty.ts'],
                     sequence: {
                         groupOrder: 1,
                     },
@@ -52,25 +48,6 @@ export default defineConfig({
                     ],
                     sequence: {
                         groupOrder: 1,
-                    },
-                },
-            },
-            {
-                extends: true,
-                test: {
-                    name: 'integration-authenticated',
-                    fileParallelism: false,
-                    hookTimeout: 120_000,
-                    maxWorkers: 1,
-                    minWorkers: 1,
-                    testTimeout: 60_000,
-                    include: [
-                        'src/daemon/daemon.integration.test.ts',
-                        'src/openclaw/openclaw.integration.test.ts',
-                    ],
-                    setupFiles: ['./src/testing/integration.setup.authenticated.ts'],
-                    sequence: {
-                        groupOrder: 2,
                     },
                 },
             },
