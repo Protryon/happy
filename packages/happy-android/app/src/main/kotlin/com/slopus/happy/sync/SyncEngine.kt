@@ -9,6 +9,10 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -162,17 +166,43 @@ class SyncEngine(
 
     // Messages
 
-    /** Catches up every session the server has newer messages for; one that has none stored starts from its newest page. */
+    /**
+     * Catches up every session the server has newer messages for; one that
+     * has none stored starts from its newest page. The chats open on screen
+     * go first, then the rest [MESSAGE_CATCH_UP_PARALLELISM] at a time (each
+     * session's catch-up holds its own lock, so sessions don't share state).
+     * One session failing doesn't stop the others; the first failure is
+     * thrown once all have run.
+     */
     internal suspend fun syncMessages() {
-        for ((sessionId, _) in store.sessionsBehind()) {
-            messages.catchUp(sessionId)
+        val behind = store.sessionsBehind().map { it.first }
+        if (behind.isEmpty()) return
+        val viewing = messages.viewingSessionIds()
+        val (open, rest) = behind.partition { it in viewing }
+        val failures = java.util.concurrent.ConcurrentLinkedQueue<Exception>()
+        suspend fun catchUp(sessionId: String) {
+            try {
+                messages.catchUp(sessionId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                failures += e
+            }
         }
+        for (sessionId in open) catchUp(sessionId)
+        val permits = Semaphore(MESSAGE_CATCH_UP_PARALLELISM)
+        coroutineScope {
+            for (sessionId in rest) launch { permits.withPermit { catchUp(sessionId) } }
+        }
+        failures.peek()?.let { throw it }
     }
 
     companion object {
         const val CURSOR_SESSIONS_CHANGED = "sessions.changedSince"
         const val CURSOR_SESSIONS_LISTED_AT = "sessions.listedAt"
         const val SESSION_PAGE_SIZE = 200
+        /** Sessions caught up at once after the open chats. */
+        const val MESSAGE_CATCH_UP_PARALLELISM = 3
         const val MAX_SETTINGS_ATTEMPTS = 3
         const val FULL_LISTING_INTERVAL_MS = 24L * 60 * 60 * 1000
         private val EMPTY = JsonObject(emptyMap())

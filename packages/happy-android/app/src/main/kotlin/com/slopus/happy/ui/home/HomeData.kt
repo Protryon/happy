@@ -12,6 +12,9 @@ import com.slopus.happy.sync.MachinePresence
 import com.slopus.happy.sync.SessionPresence
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -54,6 +57,13 @@ fun homeSnapshots(
     gitStatuses: Flow<Map<String, GitStatus>> = flowOf(emptyMap()),
     /** Each session's composer draft ([com.slopus.happy.sync.SessionComposer.mirrors]), for the rows' draft glyph. */
     drafts: Flow<Map<String, String>> = flowOf(emptyMap()),
+    /**
+     * Whether anyone can see home (the app in the foreground). While not,
+     * the store is read again at most every [idleReadMs]: a chat streaming in
+     * the background would otherwise re-derive home on every message.
+     */
+    visible: Flow<Boolean> = flowOf(true),
+    idleReadMs: Long = IDLE_READ_MS,
     io: CoroutineDispatcher = Dispatchers.IO,
 ): Flow<HomeSnapshot> {
     val records = flow {
@@ -61,7 +71,12 @@ fun homeSnapshots(
         store.versions
             .map { it.sessions to it.machines }
             .distinctUntilChanged()
-            .collect { emit(reader.read(store)) }
+            .conflate()
+            .collect { (sessions, machines) ->
+                emit(reader.read(store, sessions, machines))
+                // Hidden: wait before reading again, but no longer than until home is seen.
+                if (!visible.first()) withTimeoutOrNull(idleReadMs) { visible.first { it } }
+            }
     }.flowOn(io)
     val withAvatars = combine(records, sessionAvatars, drafts.distinctUntilChanged()) { (sessions, machines), avatars, texts ->
         sessions.map { session ->
@@ -91,19 +106,64 @@ fun Machine.withPresence(presence: MachinePresence): Machine =
     if (active == presence.active && activeAt == presence.activeAt) this
     else copy(active = presence.active, activeAt = presence.activeAt)
 
-private class RecordReader {
-    private var sessions = emptyMap<String, Pair<SessionRecord, Session>>()
-    private var machines = emptyMap<String, Pair<MachineRecord, Machine>>()
+/** While hidden, home re-reads the store at most this often. */
+const val IDLE_READ_MS = 5_000L
 
-    fun read(store: HappyStore): Pair<List<Session>, List<Machine>> {
-        val nextSessions = store.sessions().map { record ->
-            sessions[record.id]?.takeIf { it.first == record } ?: (record to Session.from(record))
+/**
+ * Home's copy of the stored sessions and machines. Sessions are read whole
+ * once, then only the ones written since ([HappyStore.sessionWritesSince]):
+ * every message moves its session's seq and time, and reading every
+ * session's metadata and agent state for that was most of a busy account's
+ * disk reads. Machines are read only when they changed.
+ */
+internal class RecordReader {
+    private var sessions = emptyList<Pair<SessionRecord, Session>>()
+    private var machines = emptyMap<String, Pair<MachineRecord, Machine>>()
+    private var machineList = emptyList<Machine>()
+    private var sessionMark: Long? = null
+    private var sessionsVersion: Long? = null
+    private var machinesVersion: Long? = null
+
+    fun read(store: HappyStore, sessionsVersion: Long? = null, machinesVersion: Long? = null): Pair<List<Session>, List<Machine>> {
+        if (sessionsVersion == null || sessionsVersion != this.sessionsVersion) {
+            this.sessionsVersion = sessionsVersion
+            readSessions(store)
         }
-        val nextMachines = store.machines().map { record ->
-            machines[record.id]?.takeIf { it.first == record } ?: (record to Machine.from(record))
+        if (machinesVersion == null || machinesVersion != this.machinesVersion) {
+            this.machinesVersion = machinesVersion
+            val nextMachines = store.machines().map { record ->
+                machines[record.id]?.takeIf { it.first == record } ?: (record to Machine.from(record))
+            }
+            machines = nextMachines.associateBy { it.first.id }
+            machineList = nextMachines.map { it.second }
         }
-        sessions = nextSessions.associateBy { it.first.id }
-        machines = nextMachines.associateBy { it.first.id }
-        return nextSessions.map { it.second } to nextMachines.map { it.second }
+        return sessions.map { it.second } to machineList
+    }
+
+    private fun readSessions(store: HappyStore) {
+        // Before the query: a write committed meanwhile is journaled after it and read next time.
+        val writes = store.sessionWritesSince(sessionMark)
+        sessionMark = writes.mark
+        val known = sessions.associateBy { it.first.id }
+        if (writes.everything) {
+            sessions = store.sessions().map { record -> known[record.id]?.takeIf { it.first == record } ?: (record to Session.from(record)) }
+            return
+        }
+        if (writes.values.isEmpty()) return
+        val read = store.sessions(writes.values).associateBy { it.id }
+        val merged = ArrayList<Pair<SessionRecord, Session>>(sessions.size + read.size)
+        for (entry in sessions) {
+            val id = entry.first.id
+            if (id !in writes.values) {
+                merged += entry
+                continue
+            }
+            val record = read[id] ?: continue
+            merged += if (entry.first == record) entry else record to Session.from(record)
+        }
+        for ((id, record) in read) if (id !in known) merged += record to Session.from(record)
+        // As store.sessions() orders them: most recently updated first (stable, so ties keep their order).
+        merged.sortByDescending { it.first.updatedAt }
+        sessions = merged
     }
 }

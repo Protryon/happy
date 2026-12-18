@@ -22,6 +22,22 @@ interface PayloadCipher {
         }
         return decrypt(bytes)
     }
+
+    /**
+     * The opened payload's JSON text as it was sealed, not parsed (and so not
+     * checked to be JSON); null when it doesn't open. For a caller that only
+     * stores the text: parsing it here and again on read did the work twice.
+     */
+    fun decryptText(data: ByteArray): String? = decrypt(data)?.toString()
+
+    fun decryptTextFromBase64(encoded: String): String? {
+        val bytes = try {
+            decodeBase64(encoded)
+        } catch (_: IllegalArgumentException) {
+            return null
+        }
+        return decryptText(bytes)
+    }
 }
 
 internal val PayloadJson = Json
@@ -53,10 +69,13 @@ class DataKeyCipher(
     override fun encrypt(value: JsonElement): ByteArray =
         byteArrayOf(VERSION) + Aes256Gcm.encrypt(serializePayload(value), dataKey, random)
 
-    override fun decrypt(data: ByteArray): JsonElement? {
+    override fun decrypt(data: ByteArray): JsonElement? = open(data)?.let(::parsePayload)
+
+    override fun decryptText(data: ByteArray): String? = open(data)?.decodeToString()
+
+    private fun open(data: ByteArray): ByteArray? {
         if (data.isEmpty() || data[0] != VERSION) return null
-        val plaintext = Aes256Gcm.decrypt(data.copyOfRange(1, data.size), dataKey) ?: return null
-        return parsePayload(plaintext)
+        return Aes256Gcm.decrypt(data.copyOfRange(1, data.size), dataKey)
     }
 
     private companion object {

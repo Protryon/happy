@@ -57,6 +57,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.scan
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -102,6 +103,15 @@ class HomeServices private constructor(private val graph: AppGraph) {
         override suspend fun cleanupWorktree(session: Session, confirm: suspend () -> Boolean) = this@HomeServices.cleanupWorktree(session, confirm)
     }
 
+    /**
+     * The app went to the background after being seen. Not before: a process
+     * started for a push or a cold start's warm-up reads home at full speed.
+     */
+    private val sentToBackground: StateFlow<Boolean> = graph.isForeground
+        .scan(false to false) { (seen, _), foreground -> (seen || foreground) to foreground }
+        .map { (seen, foreground) -> seen && !foreground }
+        .stateIn(scope, SharingStarted.Eagerly, false)
+
     @OptIn(ExperimentalCoroutinesApi::class)
     val snapshots: StateFlow<HomeSnapshot?> = graph.account
         .flatMapLatest { account ->
@@ -122,6 +132,7 @@ class HomeServices private constructor(private val graph: AppGraph) {
                 // storage.ts updateSessionDraft: a blank draft is no draft.
                 drafts = account.composer.mirrors
                     .map { mirrors -> mirrors.mapNotNull { (id, mirror) -> mirror.draft?.takeIf { it.isNotBlank() }?.let { id to it } }.toMap() },
+                visible = sentToBackground.map { !it },
             )
         }
         // Deleted here: gone at once, and a list read before the server has it doesn't bring it back.

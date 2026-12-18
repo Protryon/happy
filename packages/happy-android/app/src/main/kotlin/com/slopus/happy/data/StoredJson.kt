@@ -1,5 +1,7 @@
 package com.slopus.happy.data
 
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -51,6 +53,48 @@ object StoredJson {
         val state = value as? JsonObject ?: return null
         if ("completedRequests" !in state) return null
         return encode(JsonObject(state - "completedRequests"))
+    }
+
+    /**
+     * Decrypted JSON text as stored: as it is when it is an object that fits
+     * [MAX_BYTES], which is nearly every message, so it is parsed only when
+     * read; otherwise parsed and [encode]d (null when it isn't JSON). Only the
+     * braces are checked here: text that isn't JSON past them reads as a
+     * record that didn't open, which is what it would have stored.
+     */
+    fun encodeText(text: String): String? {
+        if (looksLikeObject(text) && utf8Size(text, MAX_BYTES.toLong()) <= MAX_BYTES) return text
+        val value = try {
+            Json.parseToJsonElement(text)
+        } catch (_: SerializationException) {
+            return null
+        } catch (_: IllegalArgumentException) {
+            return null
+        }
+        return encode(value)
+    }
+
+    private fun looksLikeObject(text: String): Boolean {
+        val first = text.indexOfFirst { !it.isWhitespace() }
+        val last = text.indexOfLast { !it.isWhitespace() }
+        return first >= 0 && text[first] == '{' && text[last] == '}'
+    }
+
+    /** [text]'s UTF-8 length, counted only until it passes [budget]. */
+    private fun utf8Size(text: String, budget: Long): Long {
+        // Every char is at most three bytes (a surrogate pair, four for two chars).
+        if (text.length * 3L <= budget) return text.length * 3L
+        var n = 0L
+        for (c in text) {
+            n += when {
+                c < '\u0080' -> 1
+                c < '\u0800' -> 2
+                c.isSurrogate() -> 2
+                else -> 3
+            }
+            if (n > budget) break
+        }
+        return n
     }
 
     private fun fits(value: JsonElement): Boolean = size(value, MAX_BYTES.toLong()) <= MAX_BYTES

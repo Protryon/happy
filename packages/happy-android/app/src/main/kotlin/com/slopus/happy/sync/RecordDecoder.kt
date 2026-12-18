@@ -20,20 +20,30 @@ import com.slopus.happy.model.parseSessionAvatarRevision
  * record must not stop the rest.
  */
 class RecordDecoder(val encryption: AccountEncryption) {
-    private val ciphers = object : LinkedHashMap<String, PayloadCipher>(64, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, PayloadCipher>) = size > MAX_CIPHERS
+    private class Unlocked(val dataKey: ByteArray, val cipher: PayloadCipher)
+
+    private val unlocked = object : LinkedHashMap<String, Unlocked>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Unlocked>) = size > MAX_CIPHERS
+    }
+
+    private fun unlock(wrappedDataKey: String): Unlocked? {
+        synchronized(unlocked) { unlocked[wrappedDataKey]?.let { return it } }
+        val dataKey = encryption.decryptDataEncryptionKey(wrappedDataKey) ?: return null
+        // The cipher keeps its own copy: the key handed out by dataKey() can't change it.
+        val entry = Unlocked(dataKey, encryption.dataKeyCipher(dataKey.copyOf()))
+        synchronized(unlocked) { unlocked[wrappedDataKey] = entry }
+        return entry
     }
 
     /** The cipher of a record's data key, or null if it does not unwrap. */
-    fun cipher(wrappedDataKey: String): PayloadCipher? {
-        synchronized(ciphers) { ciphers[wrappedDataKey]?.let { return it } }
-        val cipher = encryption.decryptDataEncryptionKey(wrappedDataKey)?.let(encryption::dataKeyCipher) ?: return null
-        synchronized(ciphers) { ciphers[wrappedDataKey] = cipher }
-        return cipher
-    }
+    fun cipher(wrappedDataKey: String): PayloadCipher? = unlock(wrappedDataKey)?.cipher
 
-    /** The unwrapped data key itself, for the one place it must leave: resume fallback (ops.ts). */
-    fun dataKey(wrappedDataKey: String): ByteArray? = encryption.decryptDataEncryptionKey(wrappedDataKey)
+    /**
+     * The unwrapped data key itself (a copy), for the places it must leave:
+     * resume fallback (ops.ts) and a session avatar's blob key. Unwrapped
+     * once per key, as [cipher] is.
+     */
+    fun dataKey(wrappedDataKey: String): ByteArray? = unlock(wrappedDataKey)?.dataKey?.copyOf()
 
     fun session(session: ApiSession): SessionRecord? {
         val wrapped = session.dataEncryptionKey ?: return null
@@ -80,7 +90,9 @@ class RecordDecoder(val encryption: AccountEncryption) {
 
     /**
      * A message is stored even if it does not open, or is too big to keep
-     * ([StoredJson]): content null, so the seq run stays whole.
+     * ([StoredJson]): content null, so the seq run stays whole. Its text is
+     * stored as decrypted when it fits ([StoredJson.encodeText]); the chat
+     * parses it when it reads it.
      */
     fun message(sessionId: String, message: ApiMessage, cipher: PayloadCipher) = MessageRecord(
         sessionId = sessionId,
@@ -89,8 +101,8 @@ class RecordDecoder(val encryption: AccountEncryption) {
         localId = message.localId,
         contentJson = message.content
             .takeIf { it.t == "encrypted" }
-            ?.let { cipher.decryptFromBase64(it.c) }
-            ?.let(StoredJson::encode),
+            ?.let { cipher.decryptTextFromBase64(it.c) }
+            ?.let(StoredJson::encodeText),
         createdAt = message.createdAt,
         updatedAt = message.updatedAt,
     )

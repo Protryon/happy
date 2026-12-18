@@ -12,7 +12,6 @@ import com.slopus.happy.ui.monitor.SystemMonitorTags
 import com.slopus.happy.ui.settings.SettingsTags
 import com.slopus.happy.call.CallAllowance
 import com.slopus.happy.ui.components.ProvideRowReveal
-import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
@@ -43,6 +43,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.toRoute
 import com.slopus.happy.AppGraph
 import com.slopus.happy.R
+import com.slopus.happy.ui.diff.decodeImageBytes
 import com.slopus.happy.agent.AgentLinkStatus
 import com.slopus.happy.agent.AgentProfileState
 import com.slopus.happy.agent.CompletionSound
@@ -521,11 +522,32 @@ internal fun PersonPicture(photo: ImageBitmap?, seed: String, size: Dp) {
     }
 }
 
-/** [bytes] decoded once per array; null for none or bytes that aren't an image. */
+/**
+ * [bytes] decoded once per array, off the main thread and no bigger than
+ * [PHOTO_MAX_PX] (a picked photo can be a 12 MP camera picture); null for
+ * none, bytes that aren't an image, and until decoded. An array decoded
+ * before shows at once ([photoCache]).
+ */
 @Composable
-internal fun rememberPhoto(bytes: ByteArray?): ImageBitmap? = remember(bytes) {
-    bytes?.let { runCatching { BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() }.getOrNull() }
+internal fun rememberPhoto(bytes: ByteArray?): ImageBitmap? {
+    fun cached() = bytes?.let { synchronized(photoCache) { photoCache[it] } }
+    val photo by produceState(cached(), bytes) {
+        // The state outlives a change of bytes: never keep the last array's picture.
+        val known = cached()
+        value = known
+        if (bytes == null || known != null) return@produceState
+        value = withContext(Dispatchers.Default) {
+            runCatching { decodeImageBytes(bytes, PHOTO_MAX_PX)?.asImageBitmap() }.getOrNull()
+        }?.also { decoded -> synchronized(photoCache) { photoCache[bytes] = decoded } }
+    }
+    return photo
 }
+
+/** Longest side a person's or bot's picture is decoded at: past what any avatar here draws. */
+private const val PHOTO_MAX_PX = 512
+
+/** Decoded photos by array (identity): weak, so a dropped picture goes with its bytes. */
+private val photoCache = java.util.WeakHashMap<ByteArray, ImageBitmap>()
 
 @Composable
 internal fun statusText(status: AgentLinkStatus): String = stringResource(

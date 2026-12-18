@@ -34,12 +34,17 @@ import kotlin.concurrent.thread
  */
 class BenchFixture : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != ACTION) return
+        val work: (HappyApplication) -> Unit = when (intent.action) {
+            ACTION -> ::seed
+            ACTION_CLI -> CliFixture::seed
+            ACTION_STREAM -> CliFixture::stream
+            else -> return
+        }
         val app = context.applicationContext as HappyApplication
         val done = goAsync()
         thread(name = "bench-fixture") {
             try {
-                seed(app)
+                work(app)
                 done.resultCode = 1
             } finally {
                 done.finish()
@@ -133,6 +138,10 @@ class BenchFixture : BroadcastReceiver() {
 
     companion object {
         const val ACTION = "com.slopus.happy.bench.SEED"
+        /** The Happy CLI account and its long chat ([CliFixture]). */
+        const val ACTION_CLI = "com.slopus.happy.bench.SEED_CLI"
+        /** Messages arriving in that chat, as an agent's turn streams them ([CliFixture.stream]). */
+        const val ACTION_STREAM = "com.slopus.happy.bench.STREAM"
         const val ID = "agent-connection-bench"
         private const val VERSION = "01a193eb-39e7-7089-988a-ff53bb9db9d2"
         private val BOTS = listOf("Chief of Staff", "Character Gen", "Release Notes")

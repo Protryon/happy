@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
@@ -253,36 +254,69 @@ data class ChatState(
     val online: Boolean = false,
     val thinking: Boolean = false,
     val activeAt: Long = 0,
+    /** [snapshot]'s rows grouped for display, worked out off the main thread ([ChatDisplay]). */
+    val display: ChatDisplay? = null,
 ) {
     val sessionState: SessionState get() = resolveSessionState(session?.agentState, thinking, online)
     val pendingCommunications: List<PendingAgentCommunication> get() = selectPendingCommunications(session?.agentState)
 }
 
-/** The chat's state for one session, reduced on [Dispatchers.Default]. */
+/**
+ * A chat's rows grouped for display ([groupChatRowsForDisplay]) by the feed,
+ * off the main thread, for the [rows] list instance and the setting and turn
+ * state it was grouped with. ChatList uses [items] when all three match what
+ * it draws, and groups in composition otherwise. Equal by identity: the feed
+ * reuses one while its inputs stay the same.
+ */
+@Immutable
+class ChatDisplay(
+    val rows: List<ChatRow>,
+    val grouped: Boolean,
+    val turnComplete: Boolean,
+    val items: List<ChatDisplayItem>,
+) {
+    fun itemsFor(rows: List<ChatRow>, grouped: Boolean, turnComplete: Boolean): List<ChatDisplayItem>? =
+        items.takeIf { rows === this.rows && grouped == this.grouped && turnComplete == this.turnComplete }
+}
+
+/**
+ * The chat's state for one session, reduced on [Dispatchers.Default].
+ * [groupToolCalls] is the setting ChatList groups rows by, so the grouping
+ * is done here rather than in composition.
+ */
 class ChatFeed(
     private val messages: ChatMessagesSource,
     private val sessions: ChatSessionSource,
     private val presence: ChatPresenceSource,
+    private val groupToolCalls: Flow<Boolean> = flowOf(false),
 ) {
     fun state(sessionId: String): Flow<ChatState> = flow {
         // One reduction per collector: it holds the reducer's state for this view.
         val reduction = ChatReduction()
         val session = sessions.session(sessionId).map { it?.let(ChatSessionInfo::from) }.distinctUntilChanged()
+        var display: ChatDisplay? = null
         val combined = combine(
             messages.messages(sessionId),
             session.map { true to it }.onStart { emit(false to null) },
             presence.presence(sessionId).onStart { emit(null) },
-        ) { page, (sessionLoaded, info), live -> Triple(page, sessionLoaded to info, live) }
+            groupToolCalls.distinctUntilChanged(),
+        ) { page, (sessionLoaded, info), live, grouped -> ChatInputs(page, sessionLoaded, info, live, grouped) }
             .conflate()
-            .map { (page, loadedAndInfo, live) ->
-                val (sessionLoaded, info) = loadedAndInfo
+            .map { (page, sessionLoaded, info, live, grouped) ->
+                val snapshot = reduction.apply(page, info)
+                val thinking = live?.thinking ?: false
+                val turnComplete = isCurrentTurnComplete(thinking, info?.agentState)
+                val shown = display?.takeIf { it.itemsFor(snapshot.rows, grouped, turnComplete) != null }
+                    ?: ChatDisplay(snapshot.rows, grouped, turnComplete, groupChatRowsForDisplay(snapshot.rows, grouped, turnComplete))
+                display = shown
                 ChatState(
-                    snapshot = reduction.apply(page, info),
+                    snapshot = snapshot,
                     session = info,
                     sessionLoaded = sessionLoaded,
                     online = live?.online ?: (info?.session?.active == true),
-                    thinking = live?.thinking ?: false,
+                    thinking = thinking,
                     activeAt = live?.activeAt?.takeIf { it > 0 } ?: info?.session?.activeAt ?: 0,
+                    display = shown,
                 )
             }
         emitAll(combined)
@@ -290,3 +324,11 @@ class ChatFeed(
         .distinctUntilChanged()
         .flowOn(Dispatchers.Default)
 }
+
+private data class ChatInputs(
+    val page: ChatPage,
+    val sessionLoaded: Boolean,
+    val info: ChatSessionInfo?,
+    val live: SessionPresenceState?,
+    val grouped: Boolean,
+)

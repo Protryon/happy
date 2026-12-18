@@ -87,6 +87,8 @@ class HappyStore(@Volatile private var helper: SQLiteOpenHelper) {
     fun use(next: SQLiteOpenHelper) {
         if (next === helper) return
         helper = next
+        messageJournal.resetAll()
+        sessionJournal.resetAll()
         while (true) {
             val before = versionState.value
             val after = before.copy(
@@ -122,6 +124,19 @@ class HappyStore(@Volatile private var helper: SQLiteOpenHelper) {
     fun messageChanges(sessionId: String): Flow<Long> =
         versions.map { it.messages[sessionId] ?: 0 }.distinctUntilChanged()
 
+    /**
+     * Which of a session's stored messages were written since [mark] (their
+     * seqs), for a reader that keeps them and re-reads only those. Take it
+     * before querying: a write committed meanwhile shows up again later.
+     */
+    fun messageWritesSince(sessionId: String, mark: Long?): StoreChanges<Long> = messageJournal.since(sessionId, mark)
+
+    /** Which sessions were written or deleted since [mark] (their ids); see [messageWritesSince]. */
+    fun sessionWritesSince(mark: Long?): StoreChanges<String> = sessionJournal.since(SESSIONS, mark)
+
+    private val messageJournal = ChangeJournal<String, Long>()
+    private val sessionJournal = ChangeJournal<String, String>(keepValues = 256)
+
     /** Emits whenever a session's outbox rows change (and once at start). */
     fun outboxChanges(sessionId: String): Flow<Long> =
         versions.map { it.outbox[sessionId] ?: 0 }.distinctUntilChanged()
@@ -134,6 +149,12 @@ class HappyStore(@Volatile private var helper: SQLiteOpenHelper) {
         var account = false
         val messages = HashSet<String>()
         val outbox = HashSet<String>()
+        /** Message seqs written per session; null where rows were deleted. */
+        val messageWrites = HashMap<String, MutableSet<Long>?>()
+        /** Sessions written or deleted. */
+        val sessionIds = HashSet<String>()
+        /** Everything went ([clearAll]): journals can't list it. */
+        var cleared = false
         val isEmpty get() = !sessions && !sessionActivity && !machines && !machineActivity && !account &&
             messages.isEmpty() && outbox.isEmpty()
     }
@@ -141,6 +162,11 @@ class HappyStore(@Volatile private var helper: SQLiteOpenHelper) {
     private val dirty = ThreadLocal<Dirty?>()
 
     private fun dirty(): Dirty = checkNotNull(dirty.get()) { "write outside a transaction" }
+
+    private fun sessionChanged(id: String) {
+        dirty().sessions = true
+        dirty().sessionIds += id
+    }
 
     fun <T> transaction(block: () -> T): T = access.read {
         val db = db
@@ -164,6 +190,14 @@ class HappyStore(@Volatile private var helper: SQLiteOpenHelper) {
     }
 
     private fun publish(changed: Dirty) {
+        // Journaled before the versions move, so a reader woken by them finds what changed.
+        if (changed.cleared) {
+            messageJournal.resetAll()
+            sessionJournal.resetAll()
+        } else {
+            messageJournal.record(changed.messageWrites)
+            if (changed.sessionIds.isNotEmpty()) sessionJournal.record(mapOf(SESSIONS to changed.sessionIds))
+        }
         while (true) {
             val before = versionState.value
             val after = before.copy(
@@ -238,7 +272,7 @@ class HappyStore(@Volatile private var helper: SQLiteOpenHelper) {
             } else {
                 db.insert("sessions", null, values)
             }
-            dirty().sessions = true
+            sessionChanged(record.id)
             if (existing == null || existing.active != merged.active || existing.activeAt != merged.activeAt) dirty().sessionActivity = true
         }
     }
@@ -246,9 +280,10 @@ class HappyStore(@Volatile private var helper: SQLiteOpenHelper) {
     fun deleteSessions(ids: Collection<String>) = transaction {
         for (id in ids) {
             if (db.delete("sessions", "id = ?", arrayOf(id)) > 0) {
-                dirty().sessions = true
+                sessionChanged(id)
                 dirty().sessionActivity = true
                 dirty().messages += id
+                dirty().messageWrites[id] = null
                 dirty().outbox += id
             }
         }
@@ -293,6 +328,15 @@ class HappyStore(@Volatile private var helper: SQLiteOpenHelper) {
             buildList { while (c.moveToNext()) add(c.toSession()) }
         }
 
+    /** These sessions as stored, by id; ids with no row are left out. */
+    fun sessions(ids: Collection<String>): List<SessionRecord> =
+        ids.distinct().chunked(SQL_PARAMETERS).flatMap { chunk ->
+            query(
+                "SELECT $SESSION_COLUMNS FROM sessions WHERE id IN (${chunk.joinToString(",") { "?" }})",
+                chunk.toTypedArray(),
+            ) { c -> buildList { while (c.moveToNext()) add(c.toSession()) } }
+        }
+
     fun session(id: String): SessionRecord? =
         query("SELECT $SESSION_COLUMNS FROM sessions WHERE id = ?", arrayOf(id)) { c ->
             if (c.moveToFirst()) c.toSession() else null
@@ -317,7 +361,7 @@ class HappyStore(@Volatile private var helper: SQLiteOpenHelper) {
     /** A message from this device was accepted for the session (storage.ts markSessionMessageSent). */
     fun markMessageSent(sessionId: String, at: Long) = transaction {
         val values = ContentValues().apply { put("last_message_sent_at", at) }
-        if (db.update("sessions", values, "id = ?", arrayOf(sessionId)) > 0) dirty().sessions = true
+        if (db.update("sessions", values, "id = ?", arrayOf(sessionId)) > 0) sessionChanged(sessionId)
     }
 
     // Messages
@@ -419,7 +463,7 @@ class HappyStore(@Volatile private var helper: SQLiteOpenHelper) {
                     "UPDATE sessions SET seq = MAX(seq, ?), updated_at = MAX(updated_at, ?) WHERE id = ?",
                     arrayOf<Any>(message.seq, message.createdAt, sessionId),
                 )
-                dirty().sessions = true
+                sessionChanged(sessionId)
             }
         }
         result
@@ -478,6 +522,22 @@ class HappyStore(@Volatile private var helper: SQLiteOpenHelper) {
             arrayOf(sessionId, fromSeq.toString()),
         ) { c -> buildList { while (c.moveToNext()) add(c.toMessage()) } }
 
+    /** A session's messages from [fromSeq] up to, not including, [untilSeq], oldest first. */
+    fun messagesBetween(sessionId: String, fromSeq: Long, untilSeq: Long): List<MessageRecord> =
+        query(
+            "SELECT $MESSAGE_COLUMNS FROM messages WHERE session_id = ? AND seq >= ? AND seq < ? ORDER BY seq ASC",
+            arrayOf(sessionId, fromSeq.toString(), untilSeq.toString()),
+        ) { c -> buildList { while (c.moveToNext()) add(c.toMessage()) } }
+
+    /** The stored messages of a session at these [seqs], oldest first; seqs with no row are left out. */
+    fun messagesAt(sessionId: String, seqs: Collection<Long>): List<MessageRecord> =
+        seqs.distinct().chunked(SQL_PARAMETERS).flatMap { chunk ->
+            query(
+                "SELECT $MESSAGE_COLUMNS FROM messages WHERE session_id = ? AND seq IN (${chunk.joinToString(",") { "?" }})",
+                arrayOf(sessionId) + chunk.map { it.toString() },
+            ) { c -> buildList { while (c.moveToNext()) add(c.toMessage()) } }
+        }.sortedBy { it.seq }
+
     /** The newest [limit] messages of a session, oldest first. */
     fun messages(sessionId: String, limit: Int = Int.MAX_VALUE): List<MessageRecord> =
         query(
@@ -526,6 +586,10 @@ class HappyStore(@Volatile private var helper: SQLiteOpenHelper) {
                 SQLiteDatabase.CONFLICT_REPLACE,
             )
             dirty().messages += sessionId
+            val writes = dirty().messageWrites
+            // A deletion in the same transaction already says "everything".
+            if (!writes.containsKey(sessionId)) writes[sessionId] = HashSet()
+            writes[sessionId]?.add(row.seq)
         }
         val echoed = messages.mapNotNull { it.localId }
         for (chunk in echoed.chunked(SQL_PARAMETERS)) {
@@ -770,6 +834,7 @@ class HappyStore(@Volatile private var helper: SQLiteOpenHelper) {
         dirty().account = true
         dirty().messages += versionState.value.messages.keys
         dirty().outbox += versionState.value.outbox.keys
+        dirty().cleared = true
     }
 
     private fun document(key: String): Pair<JsonObject, Long?>? =
@@ -807,6 +872,7 @@ class HappyStore(@Volatile private var helper: SQLiteOpenHelper) {
         private const val KEY_INTENTS = "intents"
         private val EMPTY = JsonObject(emptyMap())
         private const val SQL_PARAMETERS = 500
+        private const val SESSIONS = "sessions"
 
         /**
          * One session from two sources (a page and a live update, in either

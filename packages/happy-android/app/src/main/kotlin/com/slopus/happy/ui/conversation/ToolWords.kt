@@ -80,7 +80,7 @@ data class ToolWords(
                 is Presentation.Search -> ToolWords(verb(name, tool.status, p, res), p.query, false, glyph)
                 is Presentation.Media -> ToolWords(
                     // A read that turned out to be a picture still says it read it.
-                    verb = if (Regex("(read|view)").containsMatchIn(lower)) res.getString(R.string.turn_read) else mediaNoun(p.items.map { it.kind }, res),
+                    verb = if (matches("(read|view)", lower)) res.getString(R.string.turn_read) else mediaNoun(p.items.map { it.kind }, res),
                     subject = p.items.joinToString(", ") { it.name },
                     mono = false,
                     glyph = glyph,
@@ -126,7 +126,14 @@ data class ToolWords(
             }
         }
 
-        private fun matches(pattern: String, text: String) = Regex(pattern).containsMatchIn(text)
+        /** Each pattern compiled once: these run for every tool row a chat draws. Only literals are passed, so it stays small. */
+        private val compiled = java.util.concurrent.ConcurrentHashMap<String, Regex>()
+
+        private fun matches(pattern: String, text: String) = compiled.getOrPut(pattern) { Regex(pattern) }.containsMatchIn(text)
+
+        private val SEPARATORS = Regex("[_-]+")
+        private val CAMEL_BOUNDARY = Regex("([a-z0-9])([A-Z])")
+        private val SPACES = Regex("\\s+")
 
         fun verb(name: String, status: String, presentation: Presentation?, res: Resources): String {
             val active = status == "running"
@@ -250,9 +257,9 @@ data class ToolWords(
             KNOWN[name]?.let { return res.getString(it) }
             if (name.startsWith("mcp__")) mcp(name)?.let { return it }
             val text = name
-                .replace(Regex("[_-]+"), " ")
-                .replace(Regex("([a-z0-9])([A-Z])"), "$1 $2")
-                .replace(Regex("\\s+"), " ")
+                .replace(SEPARATORS, " ")
+                .replace(CAMEL_BOUNDARY, "$1 $2")
+                .replace(SPACES, " ")
                 .trim()
             return text.replaceFirstChar { it.uppercaseChar() }
         }

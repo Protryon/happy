@@ -52,6 +52,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.slopus.happy.R
+import com.slopus.happy.chat.ChatDisplay
 import com.slopus.happy.chat.ChatListItem
 import com.slopus.happy.chat.ChatRow
 import com.slopus.happy.chat.UserDisplay
@@ -238,6 +239,8 @@ fun ChatList(
     working: Boolean = false,
     /** A message sent at the newest end flies from the composer to its row. */
     flight: SendFlight? = null,
+    /** [rows] already grouped off the main thread ([ChatState.display]); used when it was grouped as this list groups. */
+    display: ChatDisplay? = null,
 ) {
     val colors = HappyTheme.colors
     val scope = rememberCoroutineScope()
@@ -282,7 +285,9 @@ fun ChatList(
         }
         DisposableEffect(Unit) { onDispose { report(true) } }
     }
-    val displayItems = remember(rows, groupToolCalls, currentTurnComplete) { groupChatRowsForDisplay(rows, groupToolCalls, currentTurnComplete) }
+    val displayItems = remember(rows, groupToolCalls, currentTurnComplete, display) {
+        display?.itemsFor(rows, groupToolCalls, currentTurnComplete) ?: groupChatRowsForDisplay(rows, groupToolCalls, currentTurnComplete)
+    }
     var expansion by remember { mutableStateOf(WorkGroupExpansion()) }
     // ChatList.tsx's render-time bookkeeping: the same value back when nothing changed.
     val observed = expansion.observed(sessionId, foreground, rows, currentTurnComplete)

@@ -31,6 +31,26 @@ object BenchApp {
         killProcess()
     }
 
+    /** The Happy CLI account's chat (the app's src/bench CliFixture). */
+    const val CLI_CHAT = "Bench chat"
+
+    /**
+     * The Happy CLI fixture: a Happy account on a server nothing answers,
+     * open, with one long stored chat ([CLI_CHAT]). Kills the app, as [seed].
+     */
+    fun MacrobenchmarkScope.seedCli() {
+        broadcast("com.slopus.happy.bench.SEED_CLI")
+        killProcess()
+    }
+
+    /** Messages arriving in the open CLI chat for about four seconds, as a streaming turn's do. */
+    fun MacrobenchmarkScope.streamCli() = broadcast("com.slopus.happy.bench.STREAM")
+
+    private fun MacrobenchmarkScope.broadcast(action: String) {
+        val out = device.executeShellCommand("am broadcast -f 0x20 -n $packageName/com.slopus.happy.bench.BenchFixture -a $action")
+        check("result=1" in out) { "The bench fixture didn't answer $action: $out" }
+    }
+
     /** Home with its kept rows. */
     fun MacrobenchmarkScope.awaitHome() {
         check(device.wait(Until.hasObject(By.text(HOME_ROW)), TIMEOUT)) { "Home's rows never showed" }

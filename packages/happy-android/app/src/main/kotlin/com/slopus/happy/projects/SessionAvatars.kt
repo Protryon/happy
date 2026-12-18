@@ -5,6 +5,7 @@ import com.slopus.happy.attachments.rewriteLoopbackHost
 import com.slopus.happy.auth.AuthState
 import com.slopus.happy.crypto.AccountEncryption
 import com.slopus.happy.crypto.PayloadCipher
+import com.slopus.happy.sync.RecordDecoder
 import com.slopus.happy.crypto.decryptBlob
 import com.slopus.happy.crypto.encodeBase64
 import com.slopus.happy.data.HappyStore
@@ -140,16 +141,16 @@ class SessionAvatarServices private constructor(graph: AppGraph) {
     val avatars: StateFlow<Map<String, ProjectAvatar>> = graph.account
         .flatMapLatest { account ->
             val signedIn = graph.auth.state.value as? AuthState.SignedIn
-            if (account == null || signedIn == null) flowOf(emptyMap()) else follow(graph, signedIn)
+            if (account == null || signedIn == null) flowOf(emptyMap()) else follow(graph, signedIn, account.decoder)
         }
         .stateIn(scope, SharingStarted.Eagerly, emptyMap())
 
-    private fun follow(graph: AppGraph, signedIn: AuthState.SignedIn): Flow<Map<String, ProjectAvatar>> = channelFlow {
+    private fun follow(graph: AppGraph, signedIn: AuthState.SignedIn, decoder: RecordDecoder): Flow<Map<String, ProjectAvatar>> = channelFlow {
         val store = graph.store
         val http = graph.http
         val token = signedIn.credentials.token
-        val encryption = signedIn.encryption
-        val hydrator = SessionAvatarHydrator(this) { id, descriptor -> load(store, http, graph.serverUrl, token, encryption, id, descriptor) }
+        // The account's decoder ([decoder]): its data keys are unwrapped (a public-key operation) once, not per avatar.
+        val hydrator = SessionAvatarHydrator(this) { id, descriptor -> load(store, http, graph.serverUrl, token, decoder, id, descriptor) }
         launch { hydrator.avatars.collect { send(it) } }
         launch {
             store.versions.map { it.sessions }.distinctUntilChanged().collect {
@@ -164,14 +165,16 @@ class SessionAvatarServices private constructor(graph: AppGraph) {
         http: HappyHttp,
         server: String,
         token: String,
-        encryption: AccountEncryption,
+        decoder: RecordDecoder,
         sessionId: String,
         descriptor: SessionAvatarDescriptor,
     ): ProjectAvatar? {
-        val dataKey = store.session(sessionId)?.wrappedDataKey?.let(encryption::decryptDataEncryptionKey) ?: return null
+        val wrapped = store.session(sessionId)?.wrappedDataKey ?: return null
+        val cipher = decoder.cipher(wrapped) ?: return null
+        val dataKey = decoder.dataKey(wrapped) ?: return null
         return loadSessionAvatar(
             descriptor,
-            encryption.dataKeyCipher(dataKey),
+            cipher,
             AccountEncryption.blobKeyForDataKey(dataKey),
             grant = {
                 val text = http.send("POST", "/v1/sessions/${java.net.URLEncoder.encode(sessionId, "UTF-8")}/avatar/request-download", token)

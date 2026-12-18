@@ -1,5 +1,6 @@
 package com.slopus.happy.ui.diff
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -24,6 +25,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -61,7 +63,9 @@ fun DiffImageView(before: String?, after: String?, modifier: Modifier = Modifier
 
 @Composable
 private fun Pane(uri: String, label: String, tint: Color, palette: DiffPalette, modifier: Modifier) {
-    val bitmap by produceState<ImageBitmap?>(null, uri) { value = withContext(Dispatchers.Default) { decodeDataUri(uri) } }
+    // Decoded no bigger than the pane needs: a full-size screenshot is tens of MB of pixels for a 160 high box.
+    val maxPx = with(LocalDensity.current) { PANE_MAX_DECODE.roundToPx() }
+    val bitmap by produceState<ImageBitmap?>(null, uri, maxPx) { value = withContext(Dispatchers.Default) { decodeDataUri(uri, maxPx) } }
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(label.uppercase(), style = DiffHeaderSpec.badge, color = tint, maxLines = 1)
         // A fixed height keeps the two sides comparable; fitting means neither is cropped.
@@ -78,10 +82,30 @@ private fun Pane(uri: String, label: String, tint: Color, palette: DiffPalette, 
     }
 }
 
-/** `data:<mime>;base64,<data>` to a bitmap; null when it isn't one. */
-internal fun decodeDataUri(uri: String): ImageBitmap? {
+/** The longest side a pane's picture is decoded at: the 160 box's height with room for a wide pane. */
+private val PANE_MAX_DECODE = 480.dp
+
+/** `data:<mime>;base64,<data>` to a bitmap, its longer side cut by powers of two toward [maxPx]; null when it isn't one. */
+internal fun decodeDataUri(uri: String, maxPx: Int = Int.MAX_VALUE): ImageBitmap? {
     val comma = uri.indexOf(',')
     if (!uri.startsWith("data:") || comma < 0 || !uri.substring(0, comma).endsWith(";base64")) return null
     val bytes = runCatching { Base64.getDecoder().decode(uri.substring(comma + 1)) }.getOrNull() ?: return null
-    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+    return decodeImageBytes(bytes, maxPx)?.asImageBitmap()
+}
+
+/**
+ * [bytes] as a bitmap no more than about [maxPx] on its longer side: its
+ * size read first, then decoded at the largest power-of-two reduction that
+ * still keeps it at least [maxPx]. Null when the bytes aren't an image.
+ */
+internal fun decodeImageBytes(bytes: ByteArray, maxPx: Int = Int.MAX_VALUE): Bitmap? {
+    var sample = 1
+    if (maxPx != Int.MAX_VALUE) {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        val longest = maxOf(bounds.outWidth, bounds.outHeight)
+        while (longest / (sample * 2) >= maxPx) sample *= 2
+    }
+    val options = BitmapFactory.Options().apply { inSampleSize = sample }
+    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
 }

@@ -21,8 +21,11 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.update
@@ -131,14 +134,19 @@ class MessageSync(
     val loadingOlder: StateFlow<Set<String>> = loadingOlderState.asStateFlow()
 
     /**
-     * A session's stored messages, oldest first, re-read whenever they
-     * change. Collecting it opens the chat: its newest messages are fetched,
-     * then a few older pages in the background.
+     * A session's stored messages, oldest first, followed as they change:
+     * the window is read once, then only the rows written since
+     * ([MessageWindowReader]). Collecting it opens the chat: its newest
+     * messages are fetched, then a few older pages in the background.
      */
     fun messages(sessionId: String): Flow<List<MessageRecord>> {
         val window = window(sessionId)
-        return combine(store.messageChanges(sessionId), window) { _, _ ->
-            windowStart(sessionId, window)?.let { store.messagesFrom(sessionId, it) } ?: emptyList()
+        return flow {
+            val reader = MessageWindowReader(store, sessionId)
+            emitAll(
+                combine(store.messageChanges(sessionId), window) { _, _ -> windowStart(sessionId, window) }
+                    .mapNotNull(reader::read),
+            )
         }
             .distinctUntilChanged()
             .onStart {
@@ -160,8 +168,10 @@ class MessageSync(
     fun paging(sessionId: String): Flow<MessagePaging> = combine(
         window(sessionId).let { window ->
             combine(store.messageChanges(sessionId), window) { _, _ ->
-                store.messageHistory(sessionId) to (windowStart(sessionId, window)?.let { store.hasMessagesBefore(sessionId, it) } == true)
-            }
+                val history = store.messageHistory(sessionId)
+                // The server having more already answers hasMoreOlder: no need to look for stored rows.
+                history to (history?.hasOlder != true && windowStart(sessionId, window)?.let { store.hasMessagesBefore(sessionId, it) } == true)
+            }.distinctUntilChanged()
         },
         loadingOlderState.map { sessionId in it },
     ) { (history, storedBeyond), loading ->
@@ -409,5 +419,74 @@ class MessageSync(
         const val PAGE_BYTES = 2L * 1024 * 1024
         /** How long a closed chat keeps how far back it was scrolled. */
         const val WINDOW_KEEP_MS = 5 * 60_000L
+    }
+}
+
+/**
+ * One collector's copy of an open chat's window. The first read, and any
+ * read after the start moved later or the journal lost track (a deletion,
+ * another database), reads the window whole; otherwise only what is new: the
+ * rows after the last one held, the rows written in place since the last
+ * read ([HappyStore.messageWritesSince]), and, when the start moved earlier
+ * (scrolling back), the rows between the new start and the old. Returns the
+ * window when it changed, null when it didn't. Not thread-safe: one flow
+ * drives it.
+ */
+internal class MessageWindowReader(private val store: HappyStore, private val sessionId: String) {
+    private var start: Long? = null
+    private var mark: Long? = null
+    private var rows = ArrayList<MessageRecord>()
+    private var emitted = false
+
+    fun read(windowStart: Long?): List<MessageRecord>? {
+        // Before any query: a write committed while this reads is journaled after it.
+        val writes = store.messageWritesSince(sessionId, mark)
+        mark = writes.mark
+        if (windowStart == null) {
+            val changed = !emitted || rows.isNotEmpty()
+            start = null
+            mark = null
+            rows = ArrayList()
+            emitted = true
+            return if (changed) emptyList() else null
+        }
+        val previous = start
+        if (writes.everything || previous == null || windowStart > previous) {
+            rows = ArrayList(store.messagesFrom(sessionId, windowStart))
+            start = windowStart
+            emitted = true
+            return rows.toList()
+        }
+        var changed = !emitted
+        emitted = true
+        val lastSeq = rows.lastOrNull()?.seq ?: (previous - 1)
+        // Rows before the old start are read whole below; only the held ones can have been rewritten.
+        val edited = writes.values.filter { it in previous..lastSeq }
+        if (windowStart < previous) {
+            val older = store.messagesBetween(sessionId, windowStart, previous)
+            rows.addAll(0, older)
+            start = windowStart
+            if (older.isNotEmpty()) changed = true
+        }
+        if (edited.isNotEmpty()) {
+            for (row in store.messagesAt(sessionId, edited)) {
+                val at = rows.binarySearch { it.seq.compareTo(row.seq) }
+                if (at >= 0) {
+                    if (rows[at] != row) {
+                        rows[at] = row
+                        changed = true
+                    }
+                } else {
+                    rows.add(-(at + 1), row)
+                    changed = true
+                }
+            }
+        }
+        val newer = store.messagesFrom(sessionId, lastSeq + 1)
+        if (newer.isNotEmpty()) {
+            rows.addAll(newer)
+            changed = true
+        }
+        return if (changed) rows.toList() else null
     }
 }

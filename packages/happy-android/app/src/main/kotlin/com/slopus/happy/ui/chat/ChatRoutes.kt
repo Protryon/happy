@@ -85,6 +85,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -159,6 +160,7 @@ private fun ChatRoute(
             messages = sync?.let { SyncChatMessagesSource(it.messages, it.sender) } ?: StoreChatMessagesSource(graph.store),
             sessions = StoreChatSessionSource(graph.store),
             presence = sync?.let { SyncChatPresenceSource(it.presence) } ?: NoLivePresence,
+            groupToolCalls = graph.settings.settings.map { it.groupToolCalls },
         )
     }
     val state = rememberShownChatState(feed, sessionId)

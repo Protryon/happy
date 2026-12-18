@@ -14,6 +14,7 @@ import kotlinx.serialization.json.putJsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -90,5 +91,38 @@ class StoredJsonTest {
 
         val small = JsonObject(mapOf("controlledByUser" to JsonPrimitive(true)))
         assertEquals(small.toString(), StoredJson.encodeAgentState(small))
+    }
+
+    /** Decrypted text that fits is stored as it came, never parsed and written out again. */
+    @Test
+    fun decryptedTextThatFitsIsStoredAsItCame() {
+        val text = """{ "role": "agent",  "text": "ünïcode \u00e9 \"quoted\"" }"""
+        assertSame(text, StoredJson.encodeText(text))
+    }
+
+    /** Oversized text is parsed and cut as a document is; a non-object, or not JSON at all, goes the parsing way too. */
+    @Test
+    fun oversizedOrUnusualTextIsParsedFirst() {
+        val huge = buildJsonObject { put("role", "agent"); put("output", "ж".repeat(1024 * 1024)) }.toString()
+        val stored = StoredJson.encodeText(huge)!!
+        assertTrue(bytes(stored) <= StoredJson.MAX_BYTES)
+        assertEquals("agent", Json.parseToJsonElement(stored).jsonObject["role"]!!.jsonPrimitive.content)
+        assertTrue(Json.parseToJsonElement(stored).jsonObject["output"]!!.jsonPrimitive.content.endsWith("…"))
+
+        assertEquals("[1,2]", StoredJson.encodeText(" [1, 2] "))
+        assertNull(StoredJson.encodeText("not json"))
+        // Braces alone pass: read back, it fails to parse, as a record that didn't open does.
+        assertEquals("{nope}", StoredJson.encodeText("{nope}"))
+    }
+
+    /** Within the bound by UTF-8 bytes, not chars: three-byte text near the limit is measured, not guessed. */
+    @Test
+    fun theBoundIsBytes() {
+        val fits = """{"t":"${"ж".repeat((StoredJson.MAX_BYTES - 20) / 2)}"}"""
+        assertTrue(bytes(fits) <= StoredJson.MAX_BYTES)
+        assertSame(fits, StoredJson.encodeText(fits))
+        val over = """{"t":"${"ж".repeat(StoredJson.MAX_BYTES / 2)}"}"""
+        val cut = StoredJson.encodeText(over)!!
+        assertTrue(bytes(cut) <= StoredJson.MAX_BYTES)
     }
 }

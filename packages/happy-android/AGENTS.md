@@ -886,11 +886,24 @@ device's (it was the account's setting). The server choice stays
 
 **Large sessions** (`perf/LargeDataTest`, `perf/ChatDisplayTimingTest`).
 The reducer, ChatFeed and HomeListModel derive off the collecting thread
-and stay linear. What still runs in ChatList's composition per snapshot was
-measured at 5040 rows (JVM, median after warm-up): `groupChatRowsForDisplay`
-1.3–2.6 ms, `chatListItems` 0.5–0.8 ms, `WorkGroupExpansion.observed`
-0.2 ms. Below the 8 ms line, so it stays on the main thread; the guard fails
-only at 50 ms, a quadratic rather than noise.
+and stay linear. ChatFeed also groups the rows for display
+(`groupChatRowsForDisplay`, 1.3–2.6 ms at 5040 rows on the JVM, several
+times that on a phone) into `ChatState.display`, with the `groupToolCalls`
+setting it is given; ChatList uses it when it was grouped from the same rows
+list and turn state, and groups in composition only when not (a test, a
+setting just changed). What still runs in ChatList's composition per
+snapshot depends on the reader's expansion state: `chatListItems`
+0.5–0.8 ms, `collapseToolRuns`, `WorkGroupExpansion.observed` 0.2 ms. The
+guard fails only at 50 ms, a quadratic rather than noise.
+
+**Incremental reads** (`data/ChangeJournal`). The store journals which
+message seqs and which session ids each transaction wrote, after commit and
+before its `versions` bump. An open chat's window (`MessageWindowReader`)
+is read whole once, then only rows after its last, rows rewritten in place,
+and rows a scroll back uncovers; home (`RecordReader`) re-reads only the
+sessions written since. A deletion, another database or a reader that fell
+behind the journal's bound reads whole again. Home's store reads run at
+most every 5 s once the app has gone to the background.
 
 **Live updates** (`net/SocketIoClient`, `sync/LiveUpdates`). The
 `/v1/updates` socket (apiSocket.ts) with `clientType: user-scoped`, the
