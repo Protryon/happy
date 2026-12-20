@@ -59,6 +59,7 @@ export const DuplicateSheet = React.memo(function DuplicateSheet(props: Duplicat
         session?.metadata?.flavor,
         session?.metadata?.machineId,
         session?.metadata?.path,
+        session?.metadata?.agentAccountId,
         session?.metadata?.claudeSessionId,
         session?.metadata?.codexThreadId,
     ]);
@@ -72,6 +73,8 @@ export const DuplicateSheet = React.memo(function DuplicateSheet(props: Duplicat
     React.useEffect(() => {
         let cancelled = false;
         async function load() {
+            setPoints(null);
+            setPointsError(null);
             if (!source) {
                 if (!cancelled) {
                     setPointsError(t('session.forkErrorMissingMetadata'));
@@ -81,11 +84,13 @@ export const DuplicateSheet = React.memo(function DuplicateSheet(props: Duplicat
             }
             const result = source.kind === 'codex'
                 ? await codexListRewindPoints({
+                    agentAccount: source.agentAccount,
                     machineId: source.machineId,
                     directory: source.directory,
                     codexThreadId: source.codexThreadId,
                 })
                 : await claudeListRewindPoints({
+                    agentAccount: source.agentAccount,
                     machineId: source.machineId,
                     directory: source.directory,
                     claudeSessionId: source.claudeSessionId,

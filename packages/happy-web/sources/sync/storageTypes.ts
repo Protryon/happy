@@ -22,6 +22,16 @@ export const RigComposerDraftSchema = RigComposerModeSchema.extend({
 export type RigComposerMode = z.infer<typeof RigComposerModeSchema>;
 export type RigComposerDraft = z.infer<typeof RigComposerDraftSchema>;
 
+const CodexModelsSchema = z.array(z.object({
+    id: z.string().min(1),
+    name: z.string().min(1),
+    description: z.string().optional(),
+    efforts: z.array(z.string().min(1)),
+    defaultEffort: z.string().optional(),
+})).optional().catch(undefined);
+
+export type CodexModels = z.infer<typeof CodexModelsSchema>;
+
 export const MetadataSchema = z.object({
     bot: RigBotSchema.optional(),
     models: z.array(z.object({
@@ -172,6 +182,10 @@ export const MetadataSchema = z.object({
     }).passthrough().optional(),
     machineId: z.string().optional(),
     claudeSessionId: z.string().optional(), // Claude Code session ID
+    agentAccountId: z.string().optional().catch(undefined),
+    agentAccountLabel: z.string().optional().catch(undefined),
+    codexModels: CodexModelsSchema,
+    acpSessionId: z.string().optional(),
     codexThreadId: z.string().optional(), // Codex app-server thread ID
     tools: z.array(z.string()).optional(),
     slashCommands: z.array(z.string()).optional(),
@@ -366,6 +380,12 @@ export type AgentQuestionAnswer = z.infer<typeof AgentQuestionAnswerSchema>;
 export type CompletedAgentCommunication = z.infer<typeof CompletedAgentCommunicationSchema>;
 
 export const AgentStateSchema = z.object({
+    // One incomplete entry should not hide every other running agent.
+    subagents: z.array(z.object({
+        id: z.string().min(1),
+        title: z.string().trim().nullish().catch(undefined),
+        startedAt: z.number(),
+    }).nullable().catch(null)).transform(rows => rows.filter(row => row !== null)).optional().catch(undefined),
     controlledByUser: z.boolean().nullish(),
     // Ephemeral runtime state. A malformed snapshot must not invalidate
     // permission requests or the rest of the agent state.
@@ -503,6 +523,11 @@ export const MachineMetadataSchema = z.object({
     daemonLastKnownPid: z.number().optional(),
     shutdownRequestedAt: z.number().optional(),
     shutdownSource: z.enum(['happy-app', 'happy-cli', 'os-signal', 'unknown']).optional(),
+    codexModels: CodexModelsSchema,
+    agentAccounts: z.record(z.string(), z.array(z.object({
+        id: z.string().min(1),
+        label: z.string(),
+    }))).optional().catch(undefined),
     cliAvailability: z.object({
         claude: z.boolean(),
         codex: z.boolean(),

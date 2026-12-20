@@ -121,6 +121,7 @@ type ReducerMessage = {
     id: string;
     localId?: string | null;
     realID: string | null;
+    seq?: number;
     createdAt: number;
     role: 'user' | 'agent';
     text: string | null;
@@ -523,6 +524,7 @@ export function reducer(state: ReducerState, messages: NormalizedMessage[], agen
         state.messages.set(mid, {
             id: mid,
             realID: message.id,
+            seq: message.seq,
             role: 'agent',
             createdAt: message.createdAt,
             event: event,
@@ -856,6 +858,7 @@ export function reducer(state: ReducerState, messages: NormalizedMessage[], agen
                 id: mid,
                 localId: msg.localId,
                 realID: msg.id,
+                seq: msg.seq,
                 role: 'user',
                 createdAt: msg.createdAt,
                 text: msg.content.text,
@@ -915,6 +918,7 @@ export function reducer(state: ReducerState, messages: NormalizedMessage[], agen
                     state.messages.set(mid, {
                         id: mid,
                         realID: msg.id,
+                        seq: msg.seq,
                         role: 'agent',
                         createdAt: msg.createdAt,
                         text: isThinking ? `*${c.thinking}*` : c.text,
@@ -1023,6 +1027,7 @@ export function reducer(state: ReducerState, messages: NormalizedMessage[], agen
                         state.messages.set(mid, {
                             id: mid,
                             realID: msg.id,
+                            seq: msg.seq,
                             role: 'agent',
                             createdAt: msg.createdAt,
                             text: null,
@@ -1136,6 +1141,7 @@ export function reducer(state: ReducerState, messages: NormalizedMessage[], agen
             let userMsg: ReducerMessage = {
                 id: mid,
                 realID: msg.id,
+                seq: msg.seq,
                 role: 'user',
                 createdAt: msg.createdAt,
                 text: msg.content[0].prompt,
@@ -1158,6 +1164,7 @@ export function reducer(state: ReducerState, messages: NormalizedMessage[], agen
                     let textMsg: ReducerMessage = {
                         id: mid,
                         realID: msg.id,
+                        seq: msg.seq,
                         role: 'agent',
                         createdAt: msg.createdAt,
                         text: isThinking ? `*${c.thinking}*` : c.text,
@@ -1207,6 +1214,7 @@ export function reducer(state: ReducerState, messages: NormalizedMessage[], agen
                     let toolMsg: ReducerMessage = {
                         id: mid,
                         realID: msg.id,
+                        seq: msg.seq,
                         role: 'agent',
                         createdAt: msg.createdAt,
                         text: null,
@@ -1324,6 +1332,7 @@ export function reducer(state: ReducerState, messages: NormalizedMessage[], agen
             state.messages.set(mid, {
                 id: mid,
                 realID: msg.id,
+                seq: msg.seq,
                 role: 'agent',
                 createdAt: msg.createdAt,
                 event: msg.content,
@@ -1412,6 +1421,7 @@ function convertReducerMessageToMessage(reducerMsg: ReducerMessage, state: Reduc
             id: reducerMsg.id,
             localId: reducerMsg.localId ?? null,
             createdAt: reducerMsg.createdAt,
+            seq: reducerMsg.seq,
             kind: 'user-text',
             text: reducerMsg.text,
             ...(reducerMsg.meta?.displayText && { displayText: reducerMsg.meta.displayText }),
@@ -1428,6 +1438,7 @@ function convertReducerMessageToMessage(reducerMsg: ReducerMessage, state: Reduc
             id: reducerMsg.id,
             localId: null,
             createdAt: reducerMsg.createdAt,
+            seq: reducerMsg.seq,
             kind: 'agent-text',
             text: reducerMsg.text,
             ...(reducerMsg.isThinking && { isThinking: true }),
@@ -1449,6 +1460,7 @@ function convertReducerMessageToMessage(reducerMsg: ReducerMessage, state: Reduc
             id: reducerMsg.id,
             localId: null,
             createdAt: reducerMsg.createdAt,
+            seq: reducerMsg.seq,
             kind: 'tool-call',
             tool: { ...reducerMsg.tool },
             children: childMessages,
@@ -1459,6 +1471,7 @@ function convertReducerMessageToMessage(reducerMsg: ReducerMessage, state: Reduc
         return {
             id: reducerMsg.id,
             createdAt: reducerMsg.createdAt,
+            seq: reducerMsg.seq,
             kind: 'agent-event',
             event: reducerMsg.event,
             ...(reducerMsg.turn !== undefined && { turn: reducerMsg.turn }),

@@ -4,13 +4,15 @@
     "scripts": {
         "cli": "pnpm --filter happy cli",
         "release": "node ./scripts/release.cjs",
-        "postinstall": "node ./scripts/postinstall.cjs"
+        "postinstall": "node ./scripts/postinstall.cjs",
+        "web": "pnpm --filter happy-web dev"
     },
     "workspaces": {
         "packages": [
             "packages/happy-cli",
             "packages/happy-wire",
-            "packages/happy-push-server"
+            "packages/happy-push-server",
+            "packages/happy-web"
         ]
     },
     "pnpm": {

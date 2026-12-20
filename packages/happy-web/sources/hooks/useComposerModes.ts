@@ -8,9 +8,9 @@ import {
     type EffortLevel,
 } from '@/components/modelModeOptions';
 import type { ModelMode, PermissionMode } from '@/components/PermissionModeSelector';
-import { resolveAgentDefaultConfig, retireModelMode } from '@/sync/agentDefaults';
+import { getAgentDefaultOverride, resolveAgentDefaultConfig, retireModelMode } from '@/sync/agentDefaults';
 import { getRigReasoningSelection, isRigMetadata } from '@/sync/rig';
-import { useSetting } from '@/sync/storage';
+import { useMachine, useSetting } from '@/sync/storage';
 import type { Session } from '@/sync/storageTypes';
 import { t } from '@/text';
 
@@ -38,25 +38,31 @@ export interface ComposerModes {
 export function useComposerModes(session: Session | null | undefined): ComposerModes {
     const metadata = session?.metadata;
     const flavor = metadata?.flavor;
+    const machineModels = useMachine(metadata?.machineId ?? '')?.metadata?.codexModels;
+    const liveModels = metadata?.codexModels?.length ? metadata.codexModels : machineModels;
     const cliVersion = metadata?.version;
     const isRig = isRigMetadata(metadata);
     const agentDefaultOverrides = useSetting('agentDefaultOverrides');
     const effectiveAgentDefaults = React.useMemo(() => (
-        resolveAgentDefaultConfig(agentDefaultOverrides, flavor, cliVersion)
-    ), [agentDefaultOverrides, cliVersion, flavor]);
+        resolveAgentDefaultConfig(agentDefaultOverrides, flavor, cliVersion, liveModels)
+    ), [agentDefaultOverrides, cliVersion, flavor, liveModels]);
 
     // A session picked on a since-retired row (`claude-opus-5[1m]`) shows the
     // row that runs the same model. The key itself is left alone, so the
     // session keeps sending exactly what it was started with.
     const sessionModelMode = isRig ? session?.modelMode : retireModelMode(flavor, session?.modelMode);
+    const defaultModel = flavor === 'claude'
+        ? getAgentDefaultOverride(agentDefaultOverrides, flavor).modelMode || metadata?.currentModelCode || effectiveAgentDefaults.modelMode
+        : effectiveAgentDefaults.modelMode;
     const availableModels = React.useMemo(() => (
         getAvailableModels(
             flavor,
             metadata,
             t,
-            sessionModelMode ?? (isRig ? null : effectiveAgentDefaults.modelMode),
+            sessionModelMode ?? (isRig ? null : defaultModel),
+            machineModels,
         )
-    ), [flavor, metadata, sessionModelMode, effectiveAgentDefaults.modelMode, isRig]);
+    ), [flavor, metadata, sessionModelMode, defaultModel, machineModels, isRig]);
     const availableModes = React.useMemo(() => (
         getAvailablePermissionModes(flavor, metadata, t, session?.permissionMode)
     ), [flavor, metadata, session?.permissionMode]);
@@ -78,19 +84,20 @@ export function useComposerModes(session: Session | null | undefined): ComposerM
     const modelMode = React.useMemo<ModelMode | null>(() => (
         resolveCurrentOption(availableModels, [
             sessionModelMode,
-            isRig ? getRigCurrentModelOptionKey(metadata) : effectiveAgentDefaults.modelMode,
+            isRig ? getRigCurrentModelOptionKey(metadata) : defaultModel,
             isRig ? undefined : metadata?.currentModelCode,
         ])
-    ), [availableModels, sessionModelMode, effectiveAgentDefaults.modelMode, metadata, isRig]);
+    ), [availableModels, sessionModelMode, defaultModel, machineModels, metadata, isRig]);
 
     const modelKey = modelMode?.key ?? 'default';
     const availableEffortLevels = React.useMemo<EffortLevel[]>(() => (
-        getEffortLevelsForModel(flavor, modelKey, metadata)
-    ), [flavor, modelKey, metadata]);
+        getEffortLevelsForModel(flavor, modelKey, metadata, machineModels)
+    ), [flavor, modelKey, metadata, machineModels]);
     const effortLevel = React.useMemo<EffortLevel | null>(() => (
         resolveCurrentOption(availableEffortLevels, [
             session?.effortLevel,
             isRig ? getRigReasoningSelection(metadata, modelKey) : effectiveAgentDefaults.effortLevel,
+            isRig ? undefined : availableEffortLevels[0]?.key,
         ])
     ), [availableEffortLevels, session?.effortLevel, effectiveAgentDefaults.effortLevel, metadata, modelKey, isRig]);
 

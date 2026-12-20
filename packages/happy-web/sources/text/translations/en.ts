@@ -361,7 +361,7 @@ export const en: TranslationStructure = {
         serverConfiguration: 'Server Configuration',
         title: 'Server',
         serverUrlLabel: 'Server URL',
-        selfHostFooter: 'For self-hosted servers. Sign out and back in after changing it.',
+        selfHostFooter: 'Use the same server as your phone and computer. Sign out before changing servers.',
         enterServerUrl: 'Please enter a server URL',
         notValidHappyServer: 'Not a valid Happy Server',
         changeServer: 'Change Server',
@@ -593,6 +593,14 @@ export const en: TranslationStructure = {
     toolView: {
         input: 'Input',
         output: 'Output',
+    },
+
+    portal: {
+        login: "Login",
+        switchFailed: "Could not switch login",
+        subagent: "Subagent",
+        running: ({ count }: { count: number }) => `${count} ${count === 1 ? 'agent' : 'agents'} running`,
+        toolCalls: ({ count }: { count: number }) => `${count} tool calls`,
     },
 
     toolGroup: {
@@ -905,10 +913,11 @@ export const en: TranslationStructure = {
         // First run on phones: create an account, then link a computer from
         // one checklist. The same checklist is the home empty state whenever
         // no computer is reachable.
-        headline: 'Claude, Codex, Grok\nin your pocket',
-        propEncrypted: 'End-to-end encrypted',
-        propNoPassword: 'No email, no password',
-        propOpenSource: 'Open source, MIT license',
+        headline: 'Your Happy sessions\nin this browser',
+        propEncrypted: 'Continue a chat or start a new one on a linked computer.',
+        registrationClosed: 'This server is closed to new accounts. Sign in with your phone or an existing secret key.',
+        propNoPassword: 'Messages are end-to-end encrypted.',
+        propOpenSource: 'Only sign in on a browser you trust.',
         createAccount: 'Create account',
         restoreExisting: 'Restore existing account',
         linkTitle: 'Link Your Computer',
@@ -955,7 +964,8 @@ export const en: TranslationStructure = {
         logoutConfirmTitle: 'Log out and start over?',
         logoutConfirmBody: 'You will go back to Create account. Nothing on your computer changes.',
         restoreTitle: 'Restore Account',
-        restoreScan: 'Scan this code with your other phone.',
+        restoreScan: 'Scan this code in Happy on your phone.',
+        browserLoginFailed: 'Signed in to the server, but could not open the account. Allow browser storage and try again.',
         restoreScanPath: 'Happy › Settings › Account › Link New Device',
         restoreUseKey: 'Use a secret key instead',
         secretKeyTitle: 'Secret Key',

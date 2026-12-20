@@ -11,6 +11,7 @@ interface ToolDiffViewProps {
     newText?: string;
     /** File name — used for language detection in syntax highlighting. */
     fileName?: string;
+    newFile?: boolean;
     style?: any;
     showLineNumbers?: boolean;
     /** No longer used: the marker column is always drawn in the pinned gutter. */
@@ -22,6 +23,7 @@ export const ToolDiffView = React.memo<ToolDiffViewProps>(({
     oldText,
     newText,
     fileName,
+    newFile,
     style,
     showLineNumbers,
 }) => {
@@ -31,6 +33,7 @@ export const ToolDiffView = React.memo<ToolDiffViewProps>(({
         <View style={[{ flex: 1 }, style]}>
             <DiffChunk
                 patch={patch}
+                newFile={newFile}
                 oldText={patch ? undefined : oldText ?? ''}
                 newText={patch ? undefined : newText ?? ''}
                 fileName={fileName ?? 'file.txt'}

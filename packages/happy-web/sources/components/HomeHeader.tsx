@@ -74,7 +74,7 @@ export const HomeHeaderNotAuth = React.memo(() => {
     const serverInfo = getServerInfo();
     return (
         <OnboardingHeader
-            subtitle={serverInfo.isCustom ? serverInfo.hostname + (serverInfo.port ? `:${serverInfo.port}` : '') : undefined}
+            subtitle={serverInfo.hostname + (serverInfo.port ? `:${serverInfo.port}` : '')}
             headerRight={() => <HeaderRightNotAuth />}
         />
     )

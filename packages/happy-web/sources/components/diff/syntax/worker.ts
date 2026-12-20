@@ -16,15 +16,24 @@ export function createSyntaxWorker(): SyntaxWorker {
                         // the Worklets Babel transform too). No fetched code.
                         const source = `const tokenize = (${createDiffSyntax.toString()})();\nself.onmessage = ({data}) => {\ntry { self.postMessage({id: data.id, result: tokenize(data.input)}); }\ncatch { self.postMessage({id: data.id, result: null}); }\n};`;
                         const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
+                        // WebKit can still be loading the blob after new Worker
+                        // returns. Release the URL once it replies or fails.
+                        let loading = true;
+                        const release = () => {
+                            if (loading) URL.revokeObjectURL(url);
+                            loading = false;
+                        };
                         try { worker = new Worker(url); }
-                        finally { URL.revokeObjectURL(url); }
+                        catch (error) { release(); throw error; }
                         worker.onmessage = ({ data }: MessageEvent<{ id: number; result: SyntaxResult | null }>) => {
+                            release();
                             const request = pending.get(data.id);
                             pending.delete(data.id);
                             if (data.result) request?.resolve(data.result);
                             else request?.reject(new Error('Diff syntax worker failed'));
                         };
                         worker.onerror = () => {
+                            release();
                             for (const request of pending.values()) request.reject(new SyntaxWorkerUnavailableError('Diff syntax worker unavailable'));
                             pending.clear();
                             worker?.terminate();

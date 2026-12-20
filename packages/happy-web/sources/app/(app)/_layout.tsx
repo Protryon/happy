@@ -1,4 +1,5 @@
-import { Stack } from 'expo-router';
+import { Redirect, Stack, usePathname } from 'expo-router';
+import { useAuth } from '@/auth/AuthContext';
 import 'react-native-reanimated';
 import * as React from 'react';
 import { Typography } from '@/constants/Typography';
@@ -19,6 +20,14 @@ export default function RootLayout() {
     const shouldUseCustomHeader = Platform.OS === 'android' || isRunningOnMac() || Platform.OS === 'web';
     const isDesktop = Platform.OS === 'web' || isRunningOnMac();
     const { theme } = useUnistyles();
+    const { isAuthenticated } = useAuth();
+    const path = usePathname();
+    if (!isAuthenticated && !['/', '/server', '/restore', '/restore/manual'].includes(path)) {
+        return <Redirect href="/" />;
+    }
+    if (isAuthenticated && path.startsWith('/restore')) {
+        return <Redirect href="/" />;
+    }
 
     return (
         <View
@@ -358,12 +367,6 @@ export default function RootLayout() {
                 name="dev/tools2"
                 options={{
                     headerTitle: 'Tool Views Demo',
-                }}
-            />
-            <Stack.Screen
-                name="dev/masked-progress"
-                options={{
-                    headerTitle: 'Masked Progress',
                 }}
             />
             <Stack.Screen

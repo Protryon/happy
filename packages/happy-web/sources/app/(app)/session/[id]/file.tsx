@@ -2,6 +2,7 @@ import * as React from 'react';
 import { View, ScrollView, ActivityIndicator, Platform, Pressable } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
 import { Text } from '@/components/StyledText';
+import { detectLanguage } from '@/components/diff/engine/language';
 import { SimpleSyntaxHighlighter } from '@/components/SimpleSyntaxHighlighter';
 import { Typography } from '@/constants/Typography';
 import { sessionReadFile, sessionBash } from '@/sync/ops';
@@ -118,63 +119,6 @@ export default React.memo(function FileScreen() {
     const [isLoading, setIsLoading] = React.useState(!cached);
     const [error, setError] = React.useState<string | null>(null);
     const scrollViewRef = React.useRef<ScrollView | null>(null);
-
-    // Determine file language from extension
-    const getFileLanguage = React.useCallback((path: string): string | null => {
-        const ext = path.split('.').pop()?.toLowerCase();
-        switch (ext) {
-            case 'js':
-            case 'jsx':
-                return 'javascript';
-            case 'ts':
-            case 'tsx':
-                return 'typescript';
-            case 'py':
-                return 'python';
-            case 'html':
-            case 'htm':
-                return 'html';
-            case 'css':
-                return 'css';
-            case 'json':
-                return 'json';
-            case 'md':
-                return 'markdown';
-            case 'xml':
-                return 'xml';
-            case 'yaml':
-            case 'yml':
-                return 'yaml';
-            case 'sh':
-            case 'bash':
-                return 'bash';
-            case 'sql':
-                return 'sql';
-            case 'go':
-                return 'go';
-            case 'rust':
-            case 'rs':
-                return 'rust';
-            case 'java':
-                return 'java';
-            case 'c':
-                return 'c';
-            case 'cpp':
-            case 'cc':
-            case 'cxx':
-                return 'cpp';
-            case 'php':
-                return 'php';
-            case 'rb':
-                return 'ruby';
-            case 'swift':
-                return 'swift';
-            case 'kt':
-                return 'kotlin';
-            default:
-                return null;
-        }
-    }, []);
 
     // Check if file is likely binary based on extension
     const isBinaryFile = React.useCallback((path: string): boolean => {
@@ -310,7 +254,7 @@ export default React.memo(function FileScreen() {
     }, [displayMode, fileContent?.content, requestedLine]);
 
     const fileName = filePath.split('/').pop() || filePath;
-    const language = getFileLanguage(filePath);
+    const language = detectLanguage(filePath);
 
     if (isLoading) {
         return (

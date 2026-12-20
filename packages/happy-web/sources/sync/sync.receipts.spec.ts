@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import { createReducer, reducer, registerUserMessageServerIds } from './reducer/reducer';
-import { messageSortKey } from './typesMessage';
+import { mergeMessages } from './mergeMessages';
 import { normalizeRawMessage, type NormalizedMessage } from './typesRaw';
 
 const HOLD = { holdUserMessagesUntilAccepted: true };
@@ -125,8 +125,8 @@ describe('receipt transport races', () => {
         const state: { sessionMessages: Record<string, { reducerState: ReturnType<typeof createReducer> }> } = { sessionMessages: {} };
         const set = (update: (current: typeof state) => Partial<typeof state>) => Object.assign(state, update(state));
         const javascript = ts.transpile(`const apply = ${adapter!.getText(parsed)}; return apply;`, { target: ts.ScriptTarget.ES2022 });
-        const apply = new Function('set', 'createReducer', 'registerUserMessageServerIds', 'messageSortKey', javascript)(
-            set, createReducer, registerUserMessageServerIds, messageSortKey,
+        const apply = new Function('set', 'createReducer', 'registerUserMessageServerIds', 'mergeMessages', javascript)(
+            set, createReducer, registerUserMessageServerIds, mergeMessages,
         );
 
         apply('session', [{ serverId: 'server-1', localId: 'local-1' }]);

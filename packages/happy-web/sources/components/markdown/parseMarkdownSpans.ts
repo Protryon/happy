@@ -1,3 +1,4 @@
+import { settingsRoute } from './linkUtils';
 import type { MarkdownSpan } from "./parseMarkdown";
 
 // Updated pattern to handle nested markdown and asterisks
@@ -66,7 +67,18 @@ export function parseMarkdownSpans(markdown: string, header: boolean) {
         } else if (match[5]) {
             // Link - handle incomplete links (no URL part)
             if (match[7]) {
-                spans.push({ styles: [], text: match[6], url: match[7] });
+                const text = match[6];
+                const target = match[7].trim();
+                const parts = /^(?:<([^>]+)>|(\S+))(?:\s+(?:"([^"]*)"|'([^']*)'))?$/.exec(target);
+                const url = parts?.[1] ?? parts?.[2] ?? target;
+                const title = parts?.[3] ?? parts?.[4];
+                if (url.startsWith('happy://')) {
+                    const route = text.trim() && settingsRoute(url);
+                    if (route && title === 'button') spans.push({ styles: [], text, url, button: true });
+                    else spans.push({ styles: [], text, url: route ? url : null });
+                } else {
+                    spans.push({ styles: [], text, url });
+                }
             } else {
                 // If no URL part, treat as plain text with brackets
                 pushTextWithAutoLinks(spans, `[${match[6]}]`, []);

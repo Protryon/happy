@@ -416,7 +416,7 @@ export const FileViewPanel = React.memo(function FileViewPanel({
                 >
                     {Platform.OS === 'web' && <EditorPreviewStyles />}
                     <View {...(Platform.OS === 'web' ? { className: 'editor-preview-wrap' } as any : {})}>
-                        <MarkdownView markdown={editContent} sessionId={sessionId} />
+                        <MarkdownView document markdown={editContent} sessionId={sessionId} />
                     </View>
                 </ScrollView>
             ) : (

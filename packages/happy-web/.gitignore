@@ -1,0 +1,8 @@
+.expo/
+dist/
+coverage/
+*.tsbuildinfo
+expo-env.d.ts
+.env*
+test-results/
+playwright-report/

@@ -271,9 +271,24 @@ describe('DiffFileView — split layout', () => {
         expect(textOf(changed)).toContain('const after = 2;');
     });
 
-    it('leaves the old side empty for a pure addition', () => {
+    it.each([{}, { wrap: true }, { split: true }])('reads a new file as one listing in %j', (layout) => {
+        const file = fileFromPatch([
+            '--- /dev/null', '+++ b/new.ts', '@@ -0,0 +1,2 @@', '+first', '+second', '',
+        ].join('\n'));
+        const tree = render({ file, ...layout });
+        const texts = tree.root.findAllByType('Text').map(textOf);
+        expect(texts).toEqual(expect.arrayContaining(['1', '2', 'first', 'second']));
+        expect(texts).not.toContain('+');
+        expect(texts.join('')).not.toContain('@@');
+        const tinted = tree.root.findAll((node: any) => [PALETTE.rowAddedBg, PALETTE.gutterAddedBg].includes(node.props.style?.backgroundColor));
+        expect(tinted).toHaveLength(0);
+        expect(file.additions).toBe(2);
+        expect(file.rows.filter(r => r.kind === 'line' && r.type === 'add')).toHaveLength(2);
+    });
+
+    it('leaves the old side empty for an insertion in an existing file', () => {
         const added = fileFromPatch([
-            '--- /dev/null',
+            '--- a/new.ts',
             '+++ b/new.ts',
             '@@ -0,0 +1,2 @@',
             '+first',

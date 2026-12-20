@@ -157,7 +157,7 @@ export function parseMarkdownBlock(markdown: string) {
                 allLines.push({ number: parseInt(nextMatch[1]), indent: nextIndent, content: nextTrimmed.slice(nextMatch[0].length) });
                 index++;
             }
-            const baseIndent = allLines[0].indent;
+            const baseIndent = allLines.reduce((min, l) => Math.min(min, l.indent), indent);
             blocks.push({ type: 'numbered-list', items: allLines.map((l) => ({ number: l.number, depth: Math.floor((l.indent - baseIndent) / 2), spans: parseMarkdownSpans(l.content, false) })) });
             continue;
         }
@@ -176,7 +176,7 @@ export function parseMarkdownBlock(markdown: string) {
                 allLines.push({ indent: nextIndent, content: nextTrimmed.slice(nextMatch[0].length) });
                 index++;
             }
-            const baseIndent = allLines[0].indent;
+            const baseIndent = allLines.reduce((min, l) => Math.min(min, l.indent), indent);
             blocks.push({ type: 'list', items: allLines.map((l) => ({ depth: Math.floor((l.indent - baseIndent) / 2), spans: parseMarkdownSpans(l.content, false) })) });
             continue;
         }

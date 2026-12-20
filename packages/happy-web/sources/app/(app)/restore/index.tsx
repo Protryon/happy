@@ -1,13 +1,13 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Platform, View, Text, ScrollView, ActivityIndicator } from 'react-native';
 import { useRouter } from 'expo-router';
+import { useIsFocused } from '@react-navigation/native';
 import { useAuth } from '@/auth/AuthContext';
 import { RoundButton } from '@/components/RoundButton';
 import { Typography } from '@/constants/Typography';
 import { encodeBase64 } from '@/encryption/base64';
 import { generateAuthKeyPair, authQRStart } from '@/auth/authQRStart';
 import { authQRWait } from '@/auth/authQRWait';
-import { Modal } from '@/modal';
 import { t } from '@/text';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { QRCode } from '@/components/qr/QRCode';
@@ -23,7 +23,7 @@ const stylesheet = StyleSheet.create((theme) => ({
         flexGrow: 1,
         alignItems: 'center',
         justifyContent: 'center',
-        paddingHorizontal: 32,
+        paddingHorizontal: 16,
         paddingVertical: 24,
     },
     instruction: {
@@ -71,71 +71,34 @@ export default function Restore() {
     const styles = stylesheet;
     const auth = useAuth();
     const router = useRouter();
-    const [authReady, setAuthReady] = useState(false);
-    const isCancelledRef = useRef(false);
+    const [state, setState] = useState<'starting' | 'waiting' | 'failed'>('starting');
+    const [keypair, setKeypair] = useState(generateAuthKeyPair);
+    const focused = useIsFocused();
 
-    // Memoize keypair generation to prevent re-creating on re-renders
-    const keypair = React.useMemo(() => generateAuthKeyPair(), []);
-
-    // Start QR authentication when component mounts
     useEffect(() => {
-        const startQRAuth = async () => {
-            try {
-                // Send authentication request
-                const success = await authQRStart(keypair);
-                if (!success) {
-                    Modal.alert(t('common.error'), t('errors.authenticationFailed'));
-                    return;
-                }
-
-                setAuthReady(true);
-
-                // Start waiting for authentication
-                const credentials = await authQRWait(
-                    keypair,
-                    () => {},
-                    () => isCancelledRef.current
-                );
-
-                if (credentials && !isCancelledRef.current) {
-                    // Convert secret bytes to base64url string for login
-                    const secretString = encodeBase64(credentials.secret, 'base64url');
-                    await auth.login(credentials.token, secretString);
-                    if (!isCancelledRef.current) {
-                        // Straight home: the home route now renders the
-                        // signed-in state, and there is no restore screen to
-                        // return to.
-                        router.dismissTo('/');
-                    }
-                } else if (!isCancelledRef.current) {
-                    Modal.alert(t('common.error'), t('errors.authenticationFailed'));
-                }
-
-            } catch (error) {
-                if (!isCancelledRef.current) {
-                    console.error('QR Auth error:', error);
-                    Modal.alert(t('common.error'), t('errors.authenticationFailed'));
-                }
-            } finally {
-                if (!isCancelledRef.current) {
-                    setAuthReady(false);
-                }
-            }
-        };
-
-        startQRAuth();
-
-        // Cleanup function
-        return () => {
-            isCancelledRef.current = true;
-        };
-    }, [keypair]);
+        if (!focused) return;
+        let cancelled = false;
+        async function start() {
+            setState('starting');
+            const started = await authQRStart(keypair);
+            if (cancelled) return;
+            if (!started) return setState('failed');
+            setState('waiting');
+            const credentials = await authQRWait(keypair, undefined, () => cancelled);
+            if (cancelled) return;
+            if (!credentials) return setState('failed');
+            await auth.login(credentials.token, encodeBase64(credentials.secret, 'base64url'));
+            if (!cancelled) router.dismissTo('/');
+        }
+        start().catch(() => { if (!cancelled) setState('failed'); });
+        return () => { cancelled = true; };
+    }, [keypair, focused]);
 
     return (
         <ScrollView style={styles.scrollView} contentContainerStyle={styles.container}>
             <Text style={styles.instruction}>{t('onboarding.restoreScan')}</Text>
             <Text style={styles.path}>{t('onboarding.restoreScanPath')}</Text>
-            {authReady ? (
+            {state === 'waiting' ? (
                 <View style={styles.qrFrame}>
                     <QRCode
                         data={'happy:///account?' + encodeBase64(keypair.publicKey, 'base64url')}
@@ -146,7 +109,10 @@ export default function Restore() {
                 </View>
             ) : (
                 <View style={styles.qrPlaceholder}>
-                    <ActivityIndicator size="small" color={theme.colors.text} />
+                    {state === 'failed' ? <>
+                        <Text style={styles.instruction} accessibilityRole="alert">{t('errors.authenticationFailed')}</Text>
+                        <RoundButton title={t('errors.tryAgain')} onPress={() => setKeypair(generateAuthKeyPair())} />
+                    </> : <ActivityIndicator size="small" color={theme.colors.text} />}
                 </View>
             )}
             <View style={styles.buttonContainer}>

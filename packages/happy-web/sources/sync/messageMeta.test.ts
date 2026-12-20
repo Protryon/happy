@@ -82,9 +82,23 @@ describe('resolveMessageModeMeta', () => {
 
         expect(meta).toEqual({
             permissionMode: 'auto',
-            model: 'gpt-5.6-sol',
+            model: 'gpt-6.1-sol',
             effort: 'medium',
         });
+    });
+
+    it('uses an available machine model and effort when the built-in defaults are absent', () => {
+        const machine = [{ id: 'test-model', name: 'Test model', efforts: ['high', 'persistent'] }];
+        const session = { metadata: { flavor: 'codex' } } as any;
+        expect(resolveMessageModeMeta(session, undefined, machine)).toMatchObject({ model: 'test-model', effort: 'high' });
+        session.metadata.codexModels = [{ id: 'session-only', name: 'Session', efforts: ['persistent'] }];
+        expect(resolveMessageModeMeta(session, undefined, machine)).toMatchObject({ model: 'session-only', effort: 'persistent' });
+        const overrides = { agentDefaultOverrides: { codex: { modelMode: 'custom' } } };
+        expect(resolveMessageModeMeta(session, overrides, machine).model).toBe('custom');
+        session.metadata.codexModels = undefined;
+        session.modelMode = 'test-model';
+        session.effortLevel = 'persistent';
+        expect(resolveMessageModeMeta(session, overrides, machine)).toMatchObject({ model: 'test-model', effort: 'persistent' });
     });
 
     it('always sends the displayed Agy model and effort pair', () => {

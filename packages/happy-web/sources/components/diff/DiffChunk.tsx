@@ -20,6 +20,7 @@ export interface DiffChunkProps {
     newText?: string;
     /** Drives language detection for syntax highlighting. */
     fileName?: string;
+    newFile?: boolean;
     showLineNumbers?: boolean;
     wrap?: boolean;
     /** Side-by-side layout. Only makes sense on wide screens. */
@@ -36,6 +37,7 @@ export const DiffChunk = React.memo(function DiffChunk({
     oldText,
     newText,
     fileName,
+    newFile,
     showLineNumbers = true,
     wrap = false,
     split = false,
@@ -62,6 +64,7 @@ export const DiffChunk = React.memo(function DiffChunk({
                 <DiffFileView
                     key={`${file.path}:${index}`}
                     file={file}
+                    newFile={newFile}
                     fontSize={fontSize}
                     showLineNumbers={showLineNumbers}
                     wrap={wrap}

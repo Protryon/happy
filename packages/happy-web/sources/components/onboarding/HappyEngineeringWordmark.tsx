@@ -29,9 +29,8 @@ export const HappyEngineeringWordmark = React.memo(function HappyEngineeringWord
             width={Math.round(height * ASPECT)}
             height={height}
             viewBox={VIEW_BOX}
-            accessible
-            accessibilityRole="image"
-            accessibilityLabel="Happy Engineering"
+            role="img"
+            aria-label="Happy Engineering"
         >
             <Path fill={theme.dark ? HAPPY_DARK : HAPPY_LIGHT} d={HAPPY_PATH} />
             <Path fill={ENGINEERING} d={ENGINEERING_PATH} />

@@ -4,6 +4,7 @@ export type ClaudeForkSource = {
     kind: 'claude';
     sessionId: string;
     machineId: string;
+    agentAccount?: string;
     directory: string;
     claudeSessionId: string;
 };
@@ -12,6 +13,7 @@ export type CodexForkSource = {
     kind: 'codex';
     sessionId: string;
     machineId: string;
+    agentAccount?: string;
     directory: string;
     codexThreadId: string;
 };
@@ -36,6 +38,7 @@ export function getSessionForkSource(session: Session): ForkSource | null {
         }
         return {
             kind: 'codex',
+            agentAccount: session.metadata?.agentAccountId,
             sessionId: session.id,
             machineId,
             directory,
@@ -49,6 +52,7 @@ export function getSessionForkSource(session: Session): ForkSource | null {
     }
     return {
         kind: 'claude',
+        agentAccount: session.metadata?.agentAccountId,
         sessionId: session.id,
         machineId,
         directory,

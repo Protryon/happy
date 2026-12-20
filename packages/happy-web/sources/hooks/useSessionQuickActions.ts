@@ -86,7 +86,7 @@ function getResumeAvailability(session: Session, machine: Machine | null | undef
         };
     }
 
-    const hasBackendResumeId = Boolean(session.metadata?.claudeSessionId || session.metadata?.codexThreadId);
+    const hasBackendResumeId = Boolean(session.metadata?.claudeSessionId || session.metadata?.codexThreadId || session.metadata?.acpSessionId);
     if (!hasBackendResumeId) {
         const message = t('sessionInfo.resumeSessionMissingBackendId');
         return {
@@ -166,6 +166,7 @@ export function useSessionQuickActions(
         session.metadata?.flavor,
         session.metadata?.machineId,
         session.metadata?.path,
+        session.metadata?.agentAccountId,
         session.metadata?.claudeSessionId,
         session.metadata?.codexThreadId,
     ]);
@@ -199,7 +200,8 @@ export function useSessionQuickActions(
         })();
     }, [onAfterCopySessionMetadata, session]);
 
-    const [resumingSession, performResume] = useHappyAction(async () => {
+    const [resumingSession, setResumingSession] = React.useState(false);
+    const resume = React.useCallback(async () => {
         if (!resumeAvailability.canResume) {
             throw new HappyError(resumeAvailability.message, false);
         }
@@ -210,7 +212,9 @@ export function useSessionQuickActions(
 
         let modeMeta: ReturnType<typeof resolveMessageModeMeta>;
         try {
-            modeMeta = resolveMessageModeMeta(session, storage.getState().settings);
+            const state = storage.getState();
+            const machineModels = state.machines?.[session.metadata?.machineId ?? '']?.metadata?.codexModels;
+            modeMeta = resolveMessageModeMeta(session, state.settings, machineModels);
         } catch (error) {
             if (error instanceof UnsupportedPermissionModeError) {
                 // Refuse loudly instead of substituting a mode: swapping in a
@@ -230,7 +234,7 @@ export function useSessionQuickActions(
             case 'success': {
                 // Session reconnects to the same ID, so messages are preserved.
                 // Refresh to pick up the updated session state.
-                await sync.refreshSessions();
+                await sync.refreshSessions().catch(() => undefined);
 
                 if (session.permissionMode) {
                     sessionSetAgentModes(result.sessionId, { permissionMode: session.permissionMode });
@@ -238,14 +242,35 @@ export function useSessionQuickActions(
                 // Model / effort picks survive resume on their own — they live
                 // in the session's synced metadata (#1492).
 
-                navigateToSession(result.sessionId);
-                return;
+                return result.sessionId;
             }
             case 'requestToApproveDirectoryCreation':
                 throw new HappyError(t('sessionInfo.resumeSessionUnexpectedDirectoryPrompt'), false);
             case 'error':
                 throw new HappyError(result.errorMessage, false);
+            case 'pending':
+                throw new HappyError('Resume is still pending', false);
         }
+    }, [session, machineId, resumeAvailability]);
+
+    // Both the Resume button and sending into a disconnected chat await
+    // the same RPC. Never enqueue the message before the agent reattaches.
+    const inFlight = React.useRef<{ id: string; request: Promise<string> } | null>(null);
+    const resumeForSend = React.useCallback(() => {
+        if (inFlight.current?.id === session.id) return inFlight.current.request;
+        setResumingSession(true);
+        const request = resume().finally(() => {
+            if (inFlight.current?.request === request) {
+                inFlight.current = null;
+                setResumingSession(false);
+            }
+        });
+        inFlight.current = { id: session.id, request };
+        return request;
+    }, [session.id, resume]);
+
+    const [, performResume] = useHappyAction(async () => {
+        navigateToSession(await resumeForSend());
     });
 
     const [archivingSession, performArchive] = useHappyAction(async () => {
@@ -394,6 +419,7 @@ export function useSessionQuickActions(
         openDetails,
         openDuplicateSheet,
         resumeSession,
+        resumeForSend,
         resumeSessionSubtitle: resumeAvailability.subtitle,
         resumingSession,
     };

@@ -577,6 +577,14 @@ export const ca: TranslationStructure = {
         output: 'Sortida',
     },
 
+    portal: {
+        login: "Compte",
+        switchFailed: "No s’ha pogut canviar de compte",
+        subagent: "Subagent",
+        running: ({ count }: { count: number }) => `${count} ${count === 1 ? 'agent' : 'agents'} en execució`,
+        toolCalls: ({ count }: { count: number }) => `${count} crides a eines`,
+    },
+
     toolGroup: {
         ran: 'Executat',
         edited: 'Editat',

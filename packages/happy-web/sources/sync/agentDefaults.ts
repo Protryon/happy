@@ -1,4 +1,5 @@
 import * as z from 'zod';
+import type { CodexModels } from './storageTypes';
 import { compareVersionsWithPrerelease, isWellFormedVersion } from '@/utils/versionUtils';
 
 export const agentKeys = ['claude', 'codex', 'gemini', 'openclaw', 'agy'] as const;
@@ -36,7 +37,7 @@ const codeAgentDefaults: Record<AgentKey, AgentDefaultConfig> = {
     codex: { permissionMode: 'auto', modelMode: 'gpt-6.1-sol', effortLevel: 'medium' },
     gemini: { permissionMode: 'default', modelMode: 'gemini-2.5-pro', effortLevel: null },
     openclaw: { permissionMode: 'default', modelMode: 'default', effortLevel: null },
-    agy: { permissionMode: 'default', modelMode: 'Gemini 3.8 Flash', effortLevel: 'medium' },
+    agy: { permissionMode: 'default', modelMode: 'Gemini 4 Hydrogen', effortLevel: 'medium' },
 };
 
 // `auto` first shipped in happy-cli 1.2.1-beta.2, for Claude and Codex alike.
@@ -72,6 +73,8 @@ function resolveCodeDefaultModelMode(
     modelMode: string,
     cliVersion: string | null | undefined,
 ): string {
+    if (agent === 'agy' && (!cliVersion || !isWellFormedVersion(cliVersion)
+        || compareVersionsWithPrerelease(cliVersion, '1.2.7-beta.0') < 0)) return 'Gemini 3.8 Flash';
     if (agent !== 'claude' || modelMode !== 'claude-opus-5-5') {
         return modelMode;
     }
@@ -171,12 +174,18 @@ export function resolveAgentDefaultConfig(
     overrides: AgentDefaultOverrides | null | undefined,
     flavor: string | null | undefined,
     cliVersion?: string | null,
+    codexModels?: CodexModels,
 ): AgentDefaultConfig {
     const codeDefaults = getCodeAgentDefaults(flavor, cliVersion);
     const userOverride = getAgentDefaultOverride(overrides, flavor);
+    // The built-in default may be unavailable on this account. Preserve
+    // explicit custom models, but never invent a pick for a live catalog.
+    const fallback = flavor === 'codex' && codexModels?.length &&
+        !codexModels.some(model => model.id === codeDefaults.modelMode)
+        ? codexModels[0].id : codeDefaults.modelMode;
     return {
         permissionMode: userOverride.permissionMode ?? codeDefaults.permissionMode,
-        modelMode: userOverride.modelMode ?? codeDefaults.modelMode,
+        modelMode: userOverride.modelMode ?? fallback,
         effortLevel: userOverride.effortLevel ?? codeDefaults.effortLevel,
     };
 }

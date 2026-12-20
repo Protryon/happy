@@ -171,6 +171,7 @@ export type SpawnSessionResult =
 
 // Options for spawning a session
 export interface SpawnSessionOptions {
+    agentAccount?: string;
     machineId: string;
     directory: string;
     approvedNewDirectoryCreation?: boolean;
@@ -208,6 +209,7 @@ export interface SpawnSessionOptions {
 
 // Options for forking a Claude session on a machine
 export interface ClaudeForkSessionOptions {
+    agentAccount?: string;
     machineId: string;
     /** Working directory of the source session — used to derive the Claude project dir. */
     directory: string;
@@ -230,6 +232,7 @@ export type ClaudeListRewindPointsResult =
     | { type: 'error'; errorMessage: string };
 
 export interface CodexForkThreadOptions {
+    agentAccount?: string;
     machineId: string;
     /** Working directory of the source session, passed to Codex thread/fork. */
     directory: string;
@@ -277,6 +280,7 @@ export async function machineSpawnNewSession(options: SpawnSessionOptions): Prom
             directory: string
             approvedNewDirectoryCreation?: boolean,
             token?: string,
+            agentAccount?: string,
             agent?: 'codex' | 'claude' | 'gemini' | 'openclaw' | 'agy' | 'rig',
             permissionMode?: string,
             modelMode?: string,
@@ -329,7 +333,7 @@ export async function machineSpawnNewSession(options: SpawnSessionOptions): Prom
                 ...(modelId ? { modelId } : {}),
                 ...((effort ?? effortLevel) ? { effort: effort ?? effortLevel } : {}),
             }
-            : { type: 'spawn-in-directory', directory, approvedNewDirectoryCreation, token, agent, permissionMode, modelMode, effortLevel, resumeClaudeSessionId, resumeCodexThreadId, parentSessionId, forkedFromMessageId, isSideChat };
+            : { type: 'spawn-in-directory', agentAccount: options.agentAccount, directory, approvedNewDirectoryCreation, token, agent, permissionMode, modelMode, effortLevel, resumeClaudeSessionId, resumeCodexThreadId, parentSessionId, forkedFromMessageId, isSideChat };
         const result = await apiSocket.machineRPC<SpawnSessionResult, SpawnRequest>(
             machineId,
             'spawn-happy-session',
@@ -374,12 +378,13 @@ export async function claudeForkSession(options: ClaudeForkSessionOptions): Prom
     const { machineId, directory, claudeSessionId } = options;
     try {
         const result = await apiSocket.machineRPC<ClaudeForkSessionResult, {
+            agentAccount?: string;
             directory: string;
             claudeSessionId: string;
         }>(
             machineId,
             'claude-fork-session',
-            { directory, claudeSessionId },
+            { agentAccount: options.agentAccount, directory, claudeSessionId },
         );
         return result;
     } catch (error) {
@@ -403,12 +408,13 @@ export async function claudeListRewindPoints(
     const { machineId, directory, claudeSessionId } = options;
     try {
         const result = await apiSocket.machineRPC<ClaudeListRewindPointsResult, {
+            agentAccount?: string;
             directory: string;
             claudeSessionId: string;
         }>(
             machineId,
             'claude-list-rewind-points',
-            { directory, claudeSessionId },
+            { agentAccount: options.agentAccount, directory, claudeSessionId },
         );
         return result;
     } catch (error) {
@@ -433,13 +439,14 @@ export async function claudeDuplicateSession(
     const { machineId, directory, claudeSessionId, cutAfterUuid } = options;
     try {
         const result = await apiSocket.machineRPC<ClaudeForkSessionResult, {
+            agentAccount?: string;
             directory: string;
             claudeSessionId: string;
             cutAfterUuid: string;
         }>(
             machineId,
             'claude-duplicate-session',
-            { directory, claudeSessionId, cutAfterUuid },
+            { agentAccount: options.agentAccount, directory, claudeSessionId, cutAfterUuid },
         );
         return result;
     } catch (error) {
@@ -454,12 +461,13 @@ export async function codexForkThread(options: CodexForkThreadOptions): Promise<
     const { machineId, directory, codexThreadId } = options;
     try {
         const result = await apiSocket.machineRPC<CodexForkThreadResult, {
+            agentAccount?: string;
             directory: string;
             codexThreadId: string;
         }>(
             machineId,
             'codex-fork-thread',
-            { directory, codexThreadId },
+            { agentAccount: options.agentAccount, directory, codexThreadId },
         );
         return result;
     } catch (error) {
@@ -476,13 +484,14 @@ export async function codexDuplicateThread(
     const { machineId, directory, codexThreadId, cutAfterItemId } = options;
     try {
         const result = await apiSocket.machineRPC<CodexForkThreadResult, {
+            agentAccount?: string;
             directory: string;
             codexThreadId: string;
             cutAfterItemId: string;
         }>(
             machineId,
             'codex-duplicate-thread',
-            { directory, codexThreadId, cutAfterItemId },
+            { agentAccount: options.agentAccount, directory, codexThreadId, cutAfterItemId },
         );
         return result;
     } catch (error) {
@@ -499,12 +508,13 @@ export async function codexListRewindPoints(
     const { machineId, directory, codexThreadId } = options;
     try {
         const result = await apiSocket.machineRPC<CodexListRewindPointsResult, {
+            agentAccount?: string;
             directory: string;
             codexThreadId: string;
         }>(
             machineId,
             'codex-list-rewind-points',
-            { directory, codexThreadId },
+            { agentAccount: options.agentAccount, directory, codexThreadId },
         );
         return result;
     } catch (error) {
@@ -565,6 +575,15 @@ function buildResumeFallback(sessionId: string, machineId: string): { fallback?:
             encryptionVariant: 'dataKey',
         },
     };
+}
+
+export async function machineSwitchSessionAccount(machineId: string, sessionId: string, agentAccount: string): Promise<SpawnSessionResult> {
+    const { fallback, reason } = buildResumeFallback(sessionId, machineId);
+    const request = { sessionId, agentAccount, fallback, fallbackReason: reason };
+    const result = await apiSocket.machineRPC<SpawnSessionResult | { error: string }, typeof request>(
+        machineId, 'switch-session-account', request,
+    );
+    return 'error' in result ? { type: 'error', errorMessage: result.error } : result;
 }
 
 export async function machineResumeSession(options: ResumeSessionOptions & { model?: string; permissionMode?: string }): Promise<SpawnSessionResult> {
@@ -1230,7 +1249,7 @@ type CodexForkSource = {
 };
 
 // Forking source description used by forkAndSpawn.
-export type ForkSource = ClaudeForkSource | CodexForkSource;
+export type ForkSource = (ClaudeForkSource | CodexForkSource) & { agentAccount?: string };
 
 type ForkOptions = {
     cutAfterUuid?: string;
@@ -1259,12 +1278,14 @@ export async function forkAndSpawn(
     if (source.kind === 'codex') {
         const forkResult = opts.cutAfterItemId
             ? await codexDuplicateThread({
+                agentAccount: source.agentAccount,
                 machineId: source.machineId,
                 directory: source.directory,
                 codexThreadId: source.codexThreadId,
                 cutAfterItemId: opts.cutAfterItemId,
             })
             : await codexForkThread({
+                agentAccount: source.agentAccount,
                 machineId: source.machineId,
                 directory: source.directory,
                 codexThreadId: source.codexThreadId,
@@ -1275,6 +1296,7 @@ export async function forkAndSpawn(
         }
 
         const spawnResult = await machineSpawnNewSession({
+            agentAccount: source.agentAccount,
             machineId: source.machineId,
             directory: source.directory,
             agent: 'codex',
@@ -1298,12 +1320,14 @@ export async function forkAndSpawn(
 
     const forkResult = opts.cutAfterUuid
         ? await claudeDuplicateSession({
+            agentAccount: source.agentAccount,
             machineId: source.machineId,
             directory: source.directory,
             claudeSessionId: source.claudeSessionId,
             cutAfterUuid: opts.cutAfterUuid,
         })
         : await claudeForkSession({
+            agentAccount: source.agentAccount,
             machineId: source.machineId,
             directory: source.directory,
             claudeSessionId: source.claudeSessionId,
@@ -1314,6 +1338,7 @@ export async function forkAndSpawn(
     }
 
     const spawnResult = await machineSpawnNewSession({
+        agentAccount: source.agentAccount,
         machineId: source.machineId,
         directory: source.directory,
         agent: 'claude',

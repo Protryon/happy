@@ -22,6 +22,7 @@ vi.mock('react-native-unistyles', async () => {
 });
 vi.mock('./diff/syntax/shared', () => ({ get diffSyntax() { return state.service; } }));
 
+import { SimpleSyntaxHighlighter } from './SimpleSyntaxHighlighter';
 import { SyntaxText } from './SyntaxText';
 import { CommandView } from './CommandView';
 import { darkTheme } from '@/theme';
@@ -64,6 +65,29 @@ afterEach(() => {
     vi.restoreAllMocks();
     vi.useRealTimers();
     vi.unstubAllGlobals();
+});
+
+describe('chat and file syntax', () => {
+    it('shows selectable text before and after a worker highlights a Markdown language alias', async () => {
+        const code = 'const count: number = 1;\n';
+        const tree = render(React.createElement(SimpleSyntaxHighlighter, { code, language: 'TS', selectable: true }));
+        expect(syntax(tree)[0].props).toMatchObject({ selectable: true, accessibilityElementsHidden: false });
+        expect(textOf(tree.toJSON())).toBe(code);
+        await tick(10);
+        expect(jobs[0].input.language).toBe('typescript');
+        await finish(0);
+        expect(tree.root.findAllByType('Text').length).toBeGreaterThan(1);
+        expect(textOf(tree.toJSON())).toBe(code);
+    });
+
+    it('keeps a long block intact in one text node without queuing the worker', async () => {
+        const code = 'const foo = 1;\n'.repeat(10000);
+        const tree = render(React.createElement(SimpleSyntaxHighlighter, { code, language: 'ts', selectable: true }));
+        await tick(10);
+        expect(run).not.toHaveBeenCalled();
+        expect(tree.root.findAllByType('Text')).toHaveLength(1);
+        expect(textOf(tree.toJSON())).toBe(code);
+    });
 });
 
 describe('detail-only terminal syntax', () => {

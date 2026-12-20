@@ -15,7 +15,8 @@ import * as Clipboard from 'expo-clipboard';
 import * as WebBrowser from 'expo-web-browser';
 import { MermaidRenderer } from './MermaidRenderer';
 import { t } from '@/text';
-import { isHttpMarkdownLink } from './linkUtils';
+import { RoundButton } from '../RoundButton';
+import { isHttpMarkdownLink, settingsRoute } from './linkUtils';
 import { openExternalUrl } from '@/utils/openExternalUrl';
 
 // Option type for callback
@@ -25,6 +26,7 @@ export type Option = {
 
 export const MarkdownView = React.memo((props: { 
     markdown: string;
+    document?: boolean;
     onOptionPress?: (option: Option) => void;
     sessionId?: string;
     /**
@@ -33,7 +35,7 @@ export const MarkdownView = React.memo((props: {
      */
     externalCopyHandler?: boolean;
 }) => {
-    const blocks = React.useMemo(() => parseMarkdown(props.markdown), [props.markdown]);
+    const blocks = React.useMemo(() => parseMarkdown(props.markdown, props.document), [props.markdown, props.document]);
     
     // Backwards compatibility: The original version just returned the view, wrapping the list of blocks.
     // It made each of the individual text elements selectable. When we enable the markdownCopyV2 feature,
@@ -45,12 +47,10 @@ export const MarkdownView = React.memo((props: {
     const router = useRouter();
 
     const handleLinkPress = React.useCallback((url: string) => {
-        if (!isHttpMarkdownLink(url)) {
-            return;
-        }
-
-        void openExternalUrl(url);
-    }, []);
+        const route = settingsRoute(url);
+        if (route) router.push(route);
+        else if (isHttpMarkdownLink(url)) void openExternalUrl(url);
+    }, [router]);
 
     const handleLongPress = React.useCallback(() => {
         try {
@@ -79,6 +79,12 @@ export const MarkdownView = React.memo((props: {
                         return <RenderCodeBlock content={block.content} language={block.language} key={index} first={index === 0} last={index === blocks.length - 1} selectable={selectable} />;
                     } else if (block.type === 'mermaid') {
                         return <MermaidRenderer content={block.content} key={index} />;
+                    } else if (block.type === 'settings-buttons') {
+                        return <View key={index} style={{ gap: 8, marginVertical: 8 }}>
+                            {block.items.map((item, i) => (
+                                <RoundButton key={i} size="normal" title={item.text} onPress={() => handleLinkPress(item.url)} />
+                            ))}
+                        </View>;
                     } else if (block.type === 'options') {
                         return <RenderOptionsBlock items={block.items} key={index} first={index === 0} last={index === blocks.length - 1} selectable={selectable} onOptionPress={props.onOptionPress} />;
                     } else if (block.type === 'table') {
@@ -270,15 +276,15 @@ function RenderSpans(props: RenderSpanProps) {
     return (<>
         {props.spans.map((span, index) => {
             if (span.url) {
-                const isExternalLink = isHttpMarkdownLink(span.url);
+                const isLink = isHttpMarkdownLink(span.url) || !!settingsRoute(span.url);
                 return (
                     <Text
                         key={index}
                         selectable={props.selectable}
-                        accessibilityRole={isExternalLink ? 'link' : undefined}
-                        style={[props.baseStyle, isExternalLink && style.link, span.styles.map(s => style[s])]}
-                        {...(isExternalLink && Platform.OS === 'web' ? { onClick: () => props.onLinkPress(span.url!) } as any : {})}
-                        onPress={isExternalLink && Platform.OS !== 'web'
+                        accessibilityRole={isLink ? 'link' : undefined}
+                        style={[props.baseStyle, isLink && style.link, span.styles.map(s => style[s])]}
+                        {...(isLink && Platform.OS === 'web' ? { onClick: () => props.onLinkPress(span.url!) } as any : {})}
+                        onPress={isLink && Platform.OS !== 'web'
                             ? () => props.onLinkPress(span.url!)
                             : undefined}
                     >

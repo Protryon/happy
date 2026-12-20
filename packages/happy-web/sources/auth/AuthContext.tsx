@@ -20,6 +20,9 @@ export function AuthProvider({ children, initialCredentials }: { children: React
     const [isAuthenticated, setIsAuthenticated] = useState(!!initialCredentials);
     const [credentials, setCredentials] = useState<AuthCredentials | null>(initialCredentials);
 
+    // Logout and account changes also apply to other open tabs on this origin.
+    useEffect(() => TokenStorage.onChange(() => window.location.replace('/')), []);
+
     // Update global auth state when local state changes
     useEffect(() => {
         setCurrentAuth(credentials ? { isAuthenticated, credentials, login, logout } : null);
@@ -55,7 +58,7 @@ export function AuthProvider({ children, initialCredentials }: { children: React
         setIsAuthenticated(false);
         
         if (Platform.OS === 'web') {
-            window.location.reload();
+            window.location.replace('/');
         } else {
             try {
                 await Updates.reloadAsync();

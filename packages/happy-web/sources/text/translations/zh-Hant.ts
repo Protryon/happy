@@ -577,6 +577,14 @@ export const zhHant: TranslationStructure = {
         output: '輸出',
     },
 
+    portal: {
+        login: "帳號",
+        switchFailed: "無法切換帳號",
+        subagent: "子代理程式",
+        running: ({ count }: { count: number }) => `${count} 個代理程式正在執行`,
+        toolCalls: ({ count }: { count: number }) => `呼叫工具 ${count} 次`,
+    },
+
     toolGroup: {
         ran: '已執行',
         edited: '已編輯',

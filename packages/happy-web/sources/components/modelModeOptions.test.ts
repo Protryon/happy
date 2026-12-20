@@ -123,15 +123,19 @@ describe('modelModeOptions', () => {
     it('only offers the curated codex harness models, most capable first', () => {
         const models = getCodexModelModes();
         expect(models.map((model) => model.key)).toEqual([
+            'gpt-6.3-astra',
+            'gpt-6.2-astra',
+            'gpt-6.2-sol',
             'gpt-6-astra',
             'gpt-6.1-sol',
+            'gpt-6.1-terra',
             'gpt-6-sol',
             'gpt-6-luna',
             'gpt-5.6-sol',
             'gpt-5.6-terra',
             'gpt-5.6-luna',
         ]);
-        expect(models[0].name).toBe('GPT-6 Astra');
+        expect(models[0].name).toBe('GPT-6.3 Astra');
     });
 
     it('adds a configured custom codex model without expanding the shared catalog', () => {
@@ -139,8 +143,12 @@ describe('modelModeOptions', () => {
         const withCustom = includeConfiguredModel('codex', models, 'my-workspace-model');
 
         expect(withCustom.map((model) => model.key)).toEqual([
+            'gpt-6.3-astra',
+            'gpt-6.2-astra',
+            'gpt-6.2-sol',
             'gpt-6-astra',
             'gpt-6.1-sol',
+            'gpt-6.1-terra',
             'gpt-6-sol',
             'gpt-6-luna',
             'gpt-5.6-sol',
@@ -148,7 +156,7 @@ describe('modelModeOptions', () => {
             'gpt-5.6-luna',
             'my-workspace-model',
         ]);
-        expect(models).toHaveLength(7);
+        expect(models).toHaveLength(11);
         expect(includeConfiguredModel('gemini', models, 'my-workspace-model')).toBe(models);
         expect(includeConfiguredModel('openclaw', models, 'my-workspace-model')).toBe(models);
     });
@@ -156,6 +164,7 @@ describe('modelModeOptions', () => {
     it('only offers the current-generation claude models', () => {
         const models = getClaudeModelModes();
         expect(models.map((model) => model.key)).toEqual([
+            'claude-fable-5-2',
             'claude-fable-5-1',
             'claude-fable-5',
             'claude-opus-5-5',
@@ -164,6 +173,7 @@ describe('modelModeOptions', () => {
             'claude-haiku-5-5',
         ]);
         expect(models.map((model) => model.name)).toEqual([
+            'Fable 5.2',
             'Fable 5.1',
             'Fable 5',
             'Opus 5.5',
@@ -196,7 +206,7 @@ describe('modelModeOptions', () => {
         // A flavorless session is a Claude session.
         expect(includeConfiguredModel(undefined, models, 'claude-sonnet-5')).toEqual(withSaved);
         expect(includeConfiguredModel('claude', models, 'claude-opus-5-5')).toBe(models);
-        expect(includeConfiguredModel('claude', models, 'default')).toBe(models);
+        expect(includeConfiguredModel('claude', models, 'default').at(-1)?.name).toBe('Default');
     });
 
     it.each([
@@ -272,6 +282,23 @@ describe('modelModeOptions', () => {
         ]);
     });
 
+    it('uses protocol models, session login, then machine login in that order', () => {
+        const machine = [{ id: 'machine', name: 'Computer', efforts: ['low'] }];
+        const live = [
+            { id: 'future', name: 'Future', efforts: ['high', 'persistent'], description: 'Full provider notes' },
+            { id: 'gpt-6.3-astra', name: 'Astra', efforts: ['persistent'] },
+        ];
+        const from = (metadata: Record<string, unknown>) => getAvailableModels('codex', metadata as any, translate, null, machine);
+        expect(from({ codexModels: live, models: [{ code: 'acp', value: 'Session' }] }).map(row => row.key))
+            .toEqual(['default', 'acp']);
+        expect(from({ codexModels: live }).map(row => [row.key, row.name, row.description]))
+            .toEqual([['future', 'Future', null], ['gpt-6.3-astra', 'Astra', 'most capable']]);
+        expect(from({ codexModels: [] }).map(row => row.key)).toEqual(['machine']);
+        expect(getEffortLevelsForModel('codex', 'future', { codexModels: live } as any, machine).map(row => row.key))
+            .toEqual(['high', 'persistent']);
+        expect(getEffortLevelsForModel('codex', 'machine', null, machine).map(row => row.key)).toEqual(['low']);
+    });
+
     it('adds codex default model option when metadata models are present', () => {
         const models = getAvailableModels('codex', {
             models: [
@@ -322,7 +349,7 @@ describe('modelModeOptions', () => {
         // the agentDefaults agy default must be selectable
         expect(keys).toContain('Gemini 3.8 Flash');
         expect(getDefaultModelKey('agy')).toBe('Gemini 3.8 Flash');
-        expect(keys.filter((key) => key.startsWith('Gemini '))).toEqual(['Gemini 3.8 Flash']);
+        expect(keys.filter((key) => key.startsWith('Gemini '))).toEqual(['Gemini 4 Neon', 'Gemini 4 Carbon', 'Gemini 4 Argon', 'Gemini 4 Hydrogen', 'Gemini 3.8 Flash']);
         expect(getEffortLevelsForModel('agy', 'Gemini 3.8 Flash').map((level) => level.key))
             .toEqual(['low', 'medium', 'high']);
         // no 'default' entry — agy would receive the literal string "default" as --model

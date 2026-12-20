@@ -7,6 +7,48 @@ const item = (spans: { styles: string[]; text: string; url: string | null }[]) =
 });
 
 describe('parseMarkdown', () => {
+    it('moves titled settings links below the paragraph without losing their order', () => {
+        const blocks = parseMarkdown('Before [Profile](happy://settings/account "button") after [Preferences](happy://settings/general \'button\')');
+        expect(blocks).toHaveLength(2);
+        if (blocks[0].type !== 'text') throw new Error('Expected text');
+        expect(blocks[0].content.map(span => span.text).join('')).toBe('Before after');
+        expect(blocks[1]).toEqual({ type: 'settings-buttons', items: [
+            { text: 'Profile', url: 'happy://settings/account' },
+            { text: 'Preferences', url: 'happy://settings/general' },
+        ] });
+    });
+
+    it.each(['', '## ', '- ', '1. '])('does not leave an empty block for %s buttons', prefix => {
+        expect(parseMarkdown(prefix + '[Profile](<happy://settings/account> "button")')).toEqual([
+            { type: 'settings-buttons', items: [{ text: 'Profile', url: 'happy://settings/account' }] },
+        ]);
+    });
+
+    it('keeps unavailable settings inert, ordinary links inline and code literal', () => {
+        const blocks = parseMarkdown([
+            '[Voice](happy://settings/voice "button")',
+            '[Malformed](happy://settings/general "button\')',
+            '[Profile](happy://settings/account)',
+            '[Docs](https://example.com "button")',
+            '`[Title](happy://settings/general "button")`',
+        ].join(' '));
+        expect(blocks).toHaveLength(1);
+        if (blocks[0].type !== 'text') throw new Error('Expected text');
+        expect(blocks[0].content.filter(span => span.text.trim())).toEqual([
+            { styles: [], text: 'Voice', url: null },
+            { styles: [], text: 'Malformed', url: null },
+            { styles: [], text: 'Profile', url: 'happy://settings/account' },
+            { styles: [], text: 'Docs', url: 'https://example.com' },
+            { styles: ['code'], text: '[Title](happy://settings/general "button")', url: null },
+        ]);
+    });
+
+    it.each(['1.', '-'])('measures a %s list from the least indented line', marker => {
+        const [list] = parseMarkdown(`    ${marker} inner\n  ${marker} outer\n      ${marker} deeper`);
+        if (list.type !== 'list' && list.type !== 'numbered-list') throw new Error('Expected a list');
+        expect(list.items.map(item => item.depth)).toEqual([1, 0, 2]);
+    });
+
     it('parses unordered lists across common markdown bullet markers and preserves clickable links', () => {
         const blocks = parseMarkdown([
             '* first item',
@@ -60,5 +102,22 @@ describe('parseMarkdown', () => {
             { styles: [], text: 'https://example.com/docs', url: 'https://example.com/docs' },
             { styles: [], text: ' for more.', url: null },
         ]);
+    });
+});
+
+describe('document frontmatter', () => {
+    it('keeps YAML literal before a Markdown body, including CRLF, a BOM and a dots terminator', () => {
+        const blocks = parseMarkdown('\uFEFF---\r\ntitle: **Title**\r\n...\r\n# Body', true);
+        expect(blocks[0]).toEqual({ type: 'code-block', language: 'yaml', content: 'title: **Title**' });
+        expect(blocks[1].type).toBe('header');
+        expect(parseMarkdown('---\n---\nBody', true)).toEqual(parseMarkdown('Body'));
+    });
+    it('leaves chat, late fences, and unclosed blocks alone', () => {
+        const input = '---\nkey: value\n---';
+        expect(parseMarkdown(input)[0].type).not.toBe('code-block');
+        expect(parseMarkdown(input, true)[0].type).toBe('code-block');
+        for (const md of ['---\nkey: value', '\n' + input, '--- \nkey: value\n---']) {
+            expect(parseMarkdown(md, true)).toEqual(parseMarkdown(md));
+        }
     });
 });

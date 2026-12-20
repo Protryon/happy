@@ -1,3 +1,4 @@
+import { DraftLogin } from './AgentLogin';
 import * as React from 'react';
 import { ActivityIndicator, Keyboard, LayoutChangeEvent, Modal as RNModal, Platform, Pressable, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import type { StyleProp, ViewStyle } from 'react-native';
@@ -847,6 +848,7 @@ export const HomeDock = React.memo(({
     React.useEffect(() => {
         if (createsBot && !supportsBots) setCreatesBot(false);
     }, [createsBot, setCreatesBot, supportsBots]);
+    const machineModels = selectedChoice?.happyMachine?.metadata?.codexModels;
     const happyCliVersion = selectedChoice?.happyMachine?.metadata?.happyCliVersion;
     const supportsWorktree = rigCreation?.supportsWorktrees
         ?? (agentType === 'rig' ? false : getSupportsWorktree(agentType));
@@ -946,7 +948,7 @@ export const HomeDock = React.memo(({
             modelMode: rigCreation.defaultModelKey ?? '',
             effortLevel: rigCreation.defaultEffortForModel(rigCreation.defaultModelKey),
         }
-        : resolveAgentDefaultConfig(defaultOverrides, agentType, happyCliVersion), [agentType, defaultOverrides, happyCliVersion, rigCreation]);
+        : resolveAgentDefaultConfig(defaultOverrides, agentType, happyCliVersion, machineModels), [agentType, defaultOverrides, happyCliVersion, rigCreation, machineModels]);
     const permissionOptions = React.useMemo(
         // The CLI daemon on the picked computer is what will parse the mode;
         // older CLIs drop the whole prompt on modes they do not know (`auto`).
@@ -959,10 +961,10 @@ export const HomeDock = React.memo(({
     const modelOptions = React.useMemo(
         () => rigCreation?.models ?? includeConfiguredModel(
             agentType,
-            getHardcodedModelModes(agentType, t),
+            getHardcodedModelModes(agentType, t, machineModels, happyCliVersion),
             defaults.modelMode,
         ),
-        [agentType, defaults.modelMode, rigCreation],
+        [agentType, defaults.modelMode, rigCreation, machineModels, happyCliVersion],
     );
     // The code default last: when the saved and configured modes were both
     // filtered out for an old CLI, land there rather than on whichever mode
@@ -976,8 +978,8 @@ export const HomeDock = React.memo(({
     const effortOptions = React.useMemo(
         () => rigCreation
             ? rigCreation.effortsForModel(currentModel?.key).map((key) => ({ key, name: key }))
-            : getEffortLevelsForModel(agentType, currentModel?.key ?? 'default'),
-        [agentType, currentModel?.key, rigCreation],
+            : getEffortLevelsForModel(agentType, currentModel?.key ?? 'default', undefined, machineModels),
+        [agentType, currentModel?.key, rigCreation, machineModels],
     );
     const currentEffortDefault = rigCreation?.defaultEffortForModel(currentModel?.key)
         ?? defaults.effortLevel;
@@ -1254,7 +1256,7 @@ export const HomeDock = React.memo(({
                 modelMode: nextRigCreation.defaultModelKey ?? '',
                 effortLevel: nextRigCreation.defaultEffortForModel(nextRigCreation.defaultModelKey),
             }
-            : resolveAgentDefaultConfig(defaultOverrides, agent, happyCliVersion);
+            : resolveAgentDefaultConfig(defaultOverrides, agent, happyCliVersion, machineModels);
         // Choosing Happy Agent no longer moves the machine selection: the computer already covers
         // both daemons, and switching it under the person was what made the picker show two.
         if (picked) pickAgentType(agent);
@@ -1262,7 +1264,7 @@ export const HomeDock = React.memo(({
         setPermissionMode(nextDefaults.permissionMode);
         setModelMode(nextDefaults.modelMode);
         if (nextDefaults.effortLevel) setEffortLevel(nextDefaults.effortLevel);
-    }, [defaultOverrides, happyCliVersion, pickAgentType, rigSelectionCreation, setAgentType, setEffortLevel, setModelMode, setPermissionMode]);
+    }, [defaultOverrides, happyCliVersion, machineModels, pickAgentType, rigSelectionCreation, setAgentType, setEffortLevel, setModelMode, setPermissionMode]);
 
     React.useEffect(() => {
         if (resolvedAgentType !== agentType) {
@@ -2161,6 +2163,7 @@ export const HomeDock = React.memo(({
                             {sheetVisible && sheetPage ? renderSettingsSheet(sheetPage) : (
                                 <View style={styles.focusConfigGroup}>
                                     {renderEnvironmentPickers()}
+                                    {!createsBot && <DraftLogin machine={happyMachine} agent={agentType} />}
                                 </View>
                             )}
                             {/* The sheet is a single surface rather than a row

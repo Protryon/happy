@@ -7,7 +7,9 @@ import { useSyntaxRequests } from './diff/syntax/useSyntaxRequests';
 
 interface SyntaxTextProps {
     code: string;
-    language: string;
+    language: string | null;
+    selectable?: boolean;
+    showWhilePending?: boolean;
     style?: StyleProp<TextStyle>;
     colors?: Record<SpanKind, string>;
 }
@@ -16,11 +18,14 @@ const whitespace: (TextStyle & { whiteSpace: 'pre-wrap' }) | undefined = Platfor
     ? { whiteSpace: 'pre-wrap' } : undefined;
 
 /** Opt-in detail text, using the very same worker, LRU and reveal gate as files. */
-export const SyntaxText = React.memo(function SyntaxText({ code, language, style, colors }: SyntaxTextProps) {
+export const SyntaxText = React.memo(function SyntaxText({
+    code, language, style, colors, selectable = true, showWhilePending = false,
+}: SyntaxTextProps) {
     const { theme } = useUnistyles();
     const palette = colors ?? theme.colors.diff.syntax;
     const plan = React.useMemo(() => planCodeSyntax(code, language), [code, language]);
     const { outcomes, pending } = useSyntaxRequests(plan, 2);
+    const hidden = pending && !showWhilePending;
     const spans = React.useMemo(() => {
         if (!plan.length) return null;
         const start = performance.now();
@@ -34,10 +39,10 @@ export const SyntaxText = React.memo(function SyntaxText({ code, language, style
 
     return (
         <Text
-            style={[style, whitespace, pending && { opacity: 0 }]}
-            selectable={!pending}
-            accessibilityElementsHidden={pending}
-            importantForAccessibility={pending ? 'no-hide-descendants' : 'auto'}
+            style={[style, whitespace, hidden && { opacity: 0 }]}
+            selectable={selectable && !hidden}
+            accessibilityElementsHidden={hidden}
+            importantForAccessibility={hidden ? 'no-hide-descendants' : 'auto'}
             testID={pending ? 'terminal-syntax-pending' : 'terminal-syntax-ready'}
         >
             {spans ? spans.map((span, index) => span.k === 'plain' ? span.t : (

@@ -1,60 +1,52 @@
-import * as SecureStore from 'expo-secure-store';
-import { Platform } from 'react-native';
+import { getServerUrl } from '@/sync/serverConfig';
+import { clearPersistence } from '@/sync/persistence';
 
 const AUTH_KEY = 'auth_credentials';
-
-// Cache for synchronous access
-let credentialsCache: string | null = null;
 
 export interface AuthCredentials {
     token: string;
     secret: string;
 }
 
+// syncRestore expects the raw base64url encoding of 32 bytes. A torn
+// browser write should fall back to sign-in before sync is initialized.
+function validCredentials(value: AuthCredentials | null): value is AuthCredentials {
+    return !!value && typeof value.token === 'string' && value.token.trim().length > 0 &&
+        typeof value.secret === 'string' && /^[a-zA-Z0-9_-]{43}=?$/.test(value.secret);
+}
+
+// Keep a single signed-in account per portal. A changed relay (including
+// a different default after a redeploy) requires a fresh sign-in.
 export const TokenStorage = {
     async getCredentials(): Promise<AuthCredentials | null> {
-        if (Platform.OS === 'web') {
-            return localStorage.getItem(AUTH_KEY) ? JSON.parse(localStorage.getItem(AUTH_KEY)!) as AuthCredentials : null;
-        }
+        const raw = localStorage.getItem(AUTH_KEY);
+        if (!raw) return null;
         try {
-            const stored = await SecureStore.getItemAsync(AUTH_KEY);
-            if (!stored) return null;
-            credentialsCache = stored; // Update cache
-            return JSON.parse(stored) as AuthCredentials;
-        } catch (error) {
-            console.error('Error getting credentials:', error);
-            return null;
+            const saved = JSON.parse(raw);
+            if (saved?.serverUrl === getServerUrl() && validCredentials(saved)) {
+                return { token: saved.token, secret: saved.secret };
+            }
+        } catch {
+            // Invalid or incomplete browser storage. Start at sign-in.
         }
+        clearPersistence();
+        localStorage.removeItem(AUTH_KEY);
+        return null;
     },
-
     async setCredentials(credentials: AuthCredentials): Promise<boolean> {
-        if (Platform.OS === 'web') {
-            localStorage.setItem(AUTH_KEY, JSON.stringify(credentials));
-            return true;
-        }
-        try {
-            const json = JSON.stringify(credentials);
-            await SecureStore.setItemAsync(AUTH_KEY, json);
-            credentialsCache = json; // Update cache
-            return true;
-        } catch (error) {
-            console.error('Error setting credentials:', error);
-            return false;
-        }
+        if (!validCredentials(credentials)) return false;
+        localStorage.setItem(AUTH_KEY, JSON.stringify({ ...credentials, serverUrl: getServerUrl() }));
+        return true;
     },
-
     async removeCredentials(): Promise<boolean> {
-        if (Platform.OS === 'web') {    
-            localStorage.removeItem(AUTH_KEY);
-            return true;
+        localStorage.removeItem(AUTH_KEY);
+        return true;
+    },
+    onChange(refresh: () => void) {
+        function changed(event: StorageEvent) {
+            if (event.key === AUTH_KEY || event.key === null) refresh();
         }
-        try {
-            await SecureStore.deleteItemAsync(AUTH_KEY);
-            credentialsCache = null; // Clear cache
-            return true;
-        } catch (error) {
-            console.error('Error removing credentials:', error);
-            return false;
-        }
+        window.addEventListener('storage', changed);
+        return () => window.removeEventListener('storage', changed);
     },
 };

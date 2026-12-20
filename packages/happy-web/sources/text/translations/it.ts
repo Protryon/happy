@@ -575,6 +575,14 @@ export const it: TranslationStructure = {
         output: 'Output',
     },
 
+    portal: {
+        login: "Account",
+        switchFailed: "Impossibile cambiare account",
+        subagent: "Sottoagente",
+        running: ({ count }: { count: number }) => `${count} ${count === 1 ? 'agente' : 'agenti'} in esecuzione`,
+        toolCalls: ({ count }: { count: number }) => `${count} chiamate agli strumenti`,
+    },
+
     toolGroup: {
         ran: 'Eseguito',
         edited: 'Modificato',

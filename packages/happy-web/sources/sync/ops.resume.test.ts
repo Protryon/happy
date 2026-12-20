@@ -10,7 +10,7 @@ vi.mock('./apiSocket', () => ({ apiSocket: { machineRPC } }));
 vi.mock('./sync', () => ({ sync: { encryption: { getSessionDataKey } } }));
 vi.mock('./storage', () => ({ storage: { getState: () => state } }));
 
-import { machineResumeSession } from './ops';
+import { machineResumeSession, machineSwitchSessionAccount } from './ops';
 
 describe('machine resume fallback', () => {
     beforeEach(() => {
@@ -23,6 +23,15 @@ describe('machine resume fallback', () => {
         };
         getSessionDataKey.mockReturnValue(new Uint8Array(32).fill(1));
         machineRPC.mockResolvedValue({ type: 'success', sessionId: 'session-1' });
+    });
+
+    it('uses the same owner check and fallback for switching logins', async () => {
+        await machineSwitchSessionAccount('machine-1', 'session-1', 'work');
+        expect(machineRPC).toHaveBeenCalledWith('machine-1', 'switch-session-account', expect.objectContaining({
+            sessionId: 'session-1', agentAccount: 'work', fallbackReason: 'ok',
+        }));
+        await machineSwitchSessionAccount('machine-2', 'session-1', 'other');
+        expect(machineRPC.mock.calls.at(-1)![2].fallback).toBeUndefined();
     });
 
     it('sends only the requested session data key and metadata to its owning machine', async () => {

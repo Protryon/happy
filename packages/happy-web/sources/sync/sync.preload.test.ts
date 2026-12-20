@@ -66,7 +66,7 @@ vi.mock('@/modal', () => ({ Modal: {} }));
 vi.mock('@/text', () => ({ t: (key: string) => key }));
 vi.mock('@/encryption/blob', () => ({}));
 vi.mock('@/utils/readFileBytes', () => ({}));
-vi.mock('@/sync/gitStatusSync', () => ({ gitStatusSync: { getSync: () => ({ invalidate: mocks.gitInvalidate }), clearForSession: vi.fn() } }));
+vi.mock('@/sync/gitStatusSync', () => ({ gitStatusSync: { getSync: () => ({ invalidate: mocks.gitInvalidate }), invalidate: mocks.gitInvalidate, clearForSession: vi.fn() } }));
 vi.mock('@/realtime/hooks/voiceHooks', () => ({ voiceHooks: {
     onSessionFocus: mocks.voiceFocus, onMessages: mocks.voiceMessages, onReady: mocks.voiceReady,
 } }));
@@ -221,6 +221,63 @@ describe('background history budget', () => {
     });
 });
 
+describe('overlapping session updates', () => {
+    const initial = {
+        id: 'a', metadata: {}, metadataVersion: 0, agentState: {}, agentStateVersion: 0,
+        active: false, activeAt: 2, thinking: false, thinkingAt: 0, updatedAt: 2,
+    };
+    const agents = { subagents: [{ id: 'tool', title: 'Check changes', startedAt: 4 }] };
+    const login = { agentAccountId: 'work' };
+    const update = (seq: number, fields: object) => engine.handleUpdate({
+        id: 'u' + seq, seq, createdAt: seq, body: { t: 'update-session', id: 'a', ...fields },
+    });
+    const heartbeat = () => engine.flushActivityUpdates(new Map([['a', { active: true, activeAt: 5, thinking: true }]]));
+    beforeEach(() => {
+        mocks.state.sessions.a = initial;
+        engine.projectsSync = { invalidate: vi.fn() };
+        engine.credentials = { token: 'test', secret: 'secret' };
+        engine.encryption = {
+            initializeSessions: vi.fn(),
+            getSessionEncryption: () => ({
+                decryptMetadata: async (version: number) => version ? login : {},
+                decryptAgentState: async (version: number) => version ? agents : {},
+            }),
+        };
+    });
+
+    it('keeps the heartbeat and new login when the agent state finishes decrypting', async () => {
+        const metadata = update(3, { metadata: { version: 1, value: 'opaque' } });
+        const state = update(4, { agentState: { version: 1, value: 'opaque' } });
+        heartbeat();
+        await Promise.all([metadata, state]);
+        expect(mocks.state.sessions.a).toMatchObject({
+            active: true, thinking: true, activeAt: 5, metadata: login, metadataVersion: 1,
+            agentState: agents, agentStateVersion: 1,
+        });
+    });
+
+    it('rejects older versions even when a new field arrives in the same event', async () => {
+        await update(4, { agentState: { version: 1, value: 'opaque' } });
+        await update(5, { metadata: { version: 1, value: 'opaque' }, agentState: { version: 0, value: null } });
+        expect(mocks.state.sessions.a).toMatchObject({ metadata: login, agentState: agents, agentStateVersion: 1 });
+    });
+
+    it('does not erase live updates when a session list request returns late', async () => {
+        let finish!: (response: Response) => void;
+        vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(resolve => { finish = resolve; })));
+        const refreshing = engine.fetchSessions();
+        await update(3, { metadata: { version: 1, value: 'opaque' } });
+        await update(4, { agentState: { version: 1, value: 'opaque' } });
+        heartbeat();
+        finish(Response.json({ sessions: [{ ...initial, metadata: 'opaque', agentState: null }] }));
+        await refreshing;
+        expect(mocks.state.sessions.a).toMatchObject({
+            active: true, thinking: true, activeAt: 5, metadata: login, metadataVersion: 1,
+            agentState: agents, agentStateVersion: 1, updatedAt: 4,
+        });
+    });
+});
+
 describe('session avatar sync integration', () => {
     const avatar = { ref: 'sessions/a/avatar/a.enc', preview: 'opaque', version: 1 };
     const update = (seq: number, value: unknown) => ({ id: `u${seq}`, seq, createdAt: seq, body: { t: 'update-session', id: 'a', avatar: value } });
@@ -277,7 +334,7 @@ describe('chat preload sync integration', () => {
         engine.preloadSession('a');
         await waitForPreload();
         expect(mocks.request).toHaveBeenCalledOnce();
-        expect(mocks.request.mock.calls[0][0]).toBe('/v3/sessions/a/messages?before_seq=2147483647&limit=100');
+        expect(mocks.request.mock.calls[0][0]).toBe('/v3/sessions/a/messages?before_seq=2147483647&limit=200');
         expect(mocks.applyMessages.mock.calls[0][2]).toBe('preload');
         expect(mocks.state.currentViewingSessionId).toBeNull();
         expect(mocks.voiceFocus).not.toHaveBeenCalled();

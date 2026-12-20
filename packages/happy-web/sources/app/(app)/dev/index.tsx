@@ -12,7 +12,7 @@ import { Modal } from '@/modal';
 import { sync } from '@/sync/sync';
 import { settingsDefaults } from '@/sync/settings';
 import { localSettingsDefaults } from '@/sync/localSettings';
-import { getServerUrl, setServerUrl, validateServerUrl, getLogServerUrl, setLogServerUrl } from '@/sync/serverConfig';
+import { getServerUrl, validateServerUrl, getLogServerUrl, setLogServerUrl } from '@/sync/serverConfig';
 import { Switch } from '@/components/Switch';
 import { useUnistyles } from 'react-native-unistyles';
 import { setLastViewedTitle } from '@/changelog';
@@ -29,28 +29,7 @@ export default function DevScreen() {
     const anonymousId = sync.encryption!.anonID;
     const { theme } = useUnistyles();
 
-    const handleEditServerUrl = async () => {
-        const currentUrl = getServerUrl();
-
-        const newUrl = await Modal.prompt(
-            'Edit API Endpoint',
-            'Enter the server URL:',
-            {
-                defaultValue: currentUrl,
-                confirmText: 'Save'
-            }
-        );
-
-        if (newUrl && newUrl !== currentUrl) {
-            const validation = validateServerUrl(newUrl);
-            if (validation.valid) {
-                setServerUrl(newUrl);
-                Modal.alert('Success', 'Server URL updated. Please restart the app for changes to take effect.');
-            } else {
-                Modal.alert('Invalid URL', validation.error || 'Please enter a valid URL');
-            }
-        }
-    };
+    const handleEditServerUrl = () => router.push('/server');
 
     const handleEditLogServerUrl = async () => {
         const currentUrl = getLogServerUrl() || '';

@@ -47,6 +47,10 @@ https://github.com/user-attachments/assets/deeeeaf5-e550-49bc-829f-1186898f441a
 | [slopus/happy-agent](https://github.com/slopus/happy-agent)                           | Happy Agent, the open-source agent runtime the desktop app runs on         |
 | [slopus/slopus.github.io](https://github.com/slopus/slopus.github.io)                 | The website and docs at happy.engineering                                  |
 
+## Web portal
+
+[Run Happy in a browser](packages/happy-web/README.md) with the same relay and encrypted sessions as Android. The portal can run from a static export or [Dockerfile.web](Dockerfile.web). Starting it leaves an existing Happy daemon running.
+
 ## Original Happy CLI
 
 The original CLI wraps the Claude Code and Codex harnesses directly in your

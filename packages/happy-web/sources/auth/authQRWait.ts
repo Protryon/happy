@@ -23,6 +23,7 @@ export async function authQRWait(keypair: QRAuthKeyPair, onProgress?: (dots: num
             const response = await axios.post(`${serverUrl}/v1/auth/account/request`, {
                 publicKey: encodeBase64(keypair.publicKey),
             }, {
+                timeout: 15000,
                 headers: {
                     'X-Happy-Client': getHappyClientId(),
                 }

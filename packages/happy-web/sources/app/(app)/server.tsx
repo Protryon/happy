@@ -1,14 +1,12 @@
 import React, { useState } from 'react';
 import { View, TextInput, KeyboardAvoidingView, Platform } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
-import { Stack, useRouter } from 'expo-router';
+import { Stack } from 'expo-router';
 import { Text } from '@/components/StyledText';
 import { Typography } from '@/constants/Typography';
-import { Item } from '@/components/Item';
 import { ItemGroup } from '@/components/ItemGroup';
 import { ItemList } from '@/components/ItemList';
 import { RoundButton } from '@/components/RoundButton';
-import { Switch } from '@/components/Switch';
+import { useAuth } from '@/auth/AuthContext';
 import { Modal } from '@/modal';
 import { layout } from '@/components/layout';
 import { t } from '@/text';
@@ -16,9 +14,7 @@ import {
     getServerUrl,
     setServerUrl,
     validateServerUrl,
-    getServerInfo,
-    setUseCustomServerForVoice,
-    shouldUseCustomServerForVoice,
+    hasServerOverride,
 } from '@/sync/serverConfig';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 
@@ -76,22 +72,13 @@ const stylesheet = StyleSheet.create((theme) => ({
         marginTop: 4,
         marginBottom: 12,
     },
-    statusText: {
-        ...Typography.default(),
-        fontSize: 12,
-        color: theme.colors.textSecondary,
-        textAlign: 'center',
-    },
 }));
 
 export default function ServerConfigScreen() {
     const { theme } = useUnistyles();
     const styles = stylesheet;
-    const router = useRouter();
-    const serverInfo = getServerInfo();
-    const [inputUrl, setInputUrl] = useState(serverInfo.isCustom ? getServerUrl() : '');
-    const [isCustomServer, setIsCustomServer] = useState(serverInfo.isCustom);
-    const [useCustomServerForVoice, setUseCustomServerForVoiceState] = useState(shouldUseCustomServerForVoice());
+    const auth = useAuth();
+    const [inputUrl, setInputUrl] = useState(getServerUrl());
     const [error, setError] = useState<string | null>(null);
     const [isValidating, setIsValidating] = useState(false);
 
@@ -102,6 +89,7 @@ export default function ServerConfigScreen() {
             
             const response = await fetch(url, {
                 method: 'GET',
+                signal: AbortSignal.timeout(10000),
                 headers: {
                     'Accept': 'text/plain'
                 }
@@ -140,7 +128,7 @@ export default function ServerConfigScreen() {
         }
 
         // Validate the server
-        const isValid = await validateServer(inputUrl);
+        const isValid = await validateServer(new URL(inputUrl).origin);
         if (!isValid) {
             return;
         }
@@ -152,13 +140,8 @@ export default function ServerConfigScreen() {
         );
 
         if (confirmed) {
-            setServerUrl(inputUrl);
-            const nextIsCustomServer = getServerInfo().isCustom;
-            setIsCustomServer(nextIsCustomServer);
-            if (!nextIsCustomServer) {
-                setUseCustomServerForVoice(false);
-                setUseCustomServerForVoiceState(false);
-            }
+            setServerUrl(new URL(inputUrl).origin);
+            window.location.replace('/');
         }
     };
 
@@ -171,16 +154,8 @@ export default function ServerConfigScreen() {
 
         if (confirmed) {
             setServerUrl(null);
-            setUseCustomServerForVoice(false);
-            setInputUrl('');
-            setIsCustomServer(getServerInfo().isCustom);
-            setUseCustomServerForVoiceState(false);
+            window.location.replace('/');
         }
-    };
-
-    const handleUseCustomServerForVoice = (enabled: boolean) => {
-        setUseCustomServerForVoice(enabled);
-        setUseCustomServerForVoiceState(enabled);
     };
 
     return (
@@ -217,7 +192,7 @@ export default function ServerConfigScreen() {
                                 autoCapitalize="none"
                                 autoCorrect={false}
                                 keyboardType="url"
-                                editable={!isValidating}
+                                editable={!isValidating && !auth.isAuthenticated}
                             />
                             {error && (
                                 <Text style={styles.errorText}>
@@ -229,14 +204,14 @@ export default function ServerConfigScreen() {
                                     {t('server.validatingServer')}
                                 </Text>
                             )}
-                            <View style={styles.buttonColumn}>
+                            {!auth.isAuthenticated && <View style={styles.buttonColumn}>
                                 <RoundButton
                                     title={isValidating ? t('server.validating') : t('common.save')}
                                     size="normal"
                                     action={handleSave}
                                     disabled={isValidating}
                                 />
-                                {isCustomServer && (
+                                {hasServerOverride() && (
                                     <RoundButton
                                         title={t('server.resetToDefault')}
                                         size="normal"
@@ -244,38 +219,10 @@ export default function ServerConfigScreen() {
                                         onPress={handleReset}
                                     />
                                 )}
-                            </View>
-                            {isCustomServer && (
-                                <Text style={styles.statusText}>
-                                    {t('server.currentlyUsingCustomServer')}
-                                </Text>
-                            )}
+                            </View>}
                         </View>
                     </ItemGroup>
-
-                    {isCustomServer && (
-                        <ItemGroup
-                            title={t('server.services')}
-                            footer={t('server.customServerVoiceFooter')}
-                        >
-                            <Item
-                                title={t('server.useCustomServerForVoice')}
-                                subtitle={useCustomServerForVoice
-                                    ? t('server.customServerVoiceEnabled')
-                                    : t('server.customServerVoiceDisabled')}
-                                icon={<Ionicons name="mic-outline" size={29} color="#34C759" />}
-                                rightElement={
-                                    <Switch
-                                        value={useCustomServerForVoice}
-                                        onValueChange={handleUseCustomServerForVoice}
-                                    />
-                                }
-                                showChevron={false}
-                            />
-                        </ItemGroup>
-                    )}
-
-                    </ItemList>
+                </ItemList>
             </KeyboardAvoidingView>
         </>
     );

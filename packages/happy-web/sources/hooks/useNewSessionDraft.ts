@@ -16,6 +16,7 @@ import type { AttachmentPreview } from '@/sync/attachmentTypes';
 import { rollBotFaceSeeds, type BotFaceSeeds, type BotFaceSlot } from '@/utils/botFace';
 
 interface NewSessionDraftState {
+    login?: import('@/sync/agentAccounts').LoginChoice;
     input: string;
     attachments: AttachmentPreview[];
     selectedMachineId: string | null;

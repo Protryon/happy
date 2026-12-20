@@ -250,6 +250,7 @@ const FileSection = React.memo(function FileSection({
                     <DiffFileView
                         key={`${file.path}:${i}`}
                         file={file}
+                        newFile={item.kind === 'added'}
                         showLineNumbers={showLineNumbers}
                         wrap={wrap}
                         split={split}

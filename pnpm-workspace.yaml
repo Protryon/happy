@@ -2,3 +2,4 @@ packages:
   - "packages/happy-cli"
   - "packages/happy-wire"
   - "packages/happy-push-server"
+  - "packages/happy-web"

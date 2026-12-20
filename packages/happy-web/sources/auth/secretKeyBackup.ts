@@ -137,14 +137,7 @@ export function parseBackupSecretKey(formattedKey: string): string {
  */
 export function isValidSecretKey(key: string): boolean {
     try {
-        // Try parsing as formatted key first
-        if (key.includes('-')) {
-            const parsed = parseBackupSecretKey(key);
-            return decodeBase64(parsed, 'base64url').length === 32;
-        }
-
-        // Try as base64url
-        return decodeBase64(key, 'base64url').length === 32;
+        return decodeBase64(normalizeSecretKey(key), 'base64url').length === 32;
     } catch {
         return false;
     }
@@ -159,21 +152,10 @@ export function normalizeSecretKey(key: string): string {
     // Trim whitespace
     const trimmed = key.trim();
     
-    // Check if it looks like a formatted key (contains dashes or spaces between groups)
-    // or has been typed with spaces/formatting
-    if (/[-\s]/.test(trimmed) || trimmed.length > 50) {
-        return parseBackupSecretKey(trimmed);
+    // A dash is also a base64url character. Recognize a 32-byte raw key
+    // before treating dashes in the longer printed backup as separators.
+    if (/^[a-zA-Z0-9_-]{43}=?$/.test(trimmed)) {
+        return encodeBase64(decodeBase64(trimmed, 'base64url'), 'base64url');
     }
-
-    // Otherwise try to parse as base64url
-    try {
-        const bytes = decodeBase64(trimmed, 'base64url');
-        if (bytes.length !== 32) {
-            throw new Error('Invalid secret key');
-        }
-        return trimmed;
-    } catch (error) {
-        // If base64 parsing fails, try parsing as formatted key anyway
-        return parseBackupSecretKey(trimmed);
-    }
+    return parseBackupSecretKey(trimmed);
 }

@@ -1,3 +1,5 @@
+import { messageWindow } from './messageWindow';
+import { sessionPages } from './sessionPages';
 import Constants from 'expo-constants';
 import * as Device from 'expo-device';
 import { apiSocket, getCurrentAppState, getHappyClientId } from '@/sync/apiSocket';
@@ -144,6 +146,8 @@ class Sync {
     anonID!: string;
     private credentials!: AuthCredentials;
     public encryptionCache = new EncryptionCache();
+    private sessionWatermark = 0;
+    private lastListing = 0;
     private sessionsSync: InvalidateSync;
     private projectsSync: InvalidateSync;
     private messagesSync = new Map<string, InvalidateSync>();
@@ -252,12 +256,6 @@ class Sync {
                 this.machinesSync.invalidate();
                 this.pushTokenSync.invalidate();
                 this.sessionsSync.invalidate();
-                this.nativeUpdateSync.invalidate();
-                log.log('📱 App became active: Invalidating artifacts sync');
-                this.artifactsSync.invalidate();
-                this.friendsSync.invalidate();
-                this.friendRequestsSync.invalidate();
-                this.feedSync.invalidate();
 
                 // Refresh the open chat's message log on resume. While the app is
                 // backgrounded the data socket is suspended/dropped, so any messages
@@ -322,6 +320,8 @@ class Sync {
     }
 
     async #init() {
+        this.sessionWatermark = 0;
+        this.lastListing = 0;
 
         // Subscribe to updates
         this.subscribeToUpdates();
@@ -344,12 +344,7 @@ class Sync {
         this.purchasesSync.invalidate();
         this.machinesSync.invalidate();
         this.pushTokenSync.invalidate();
-        this.nativeUpdateSync.invalidate();
-        this.friendsSync.invalidate();
-        this.friendRequestsSync.invalidate();
-        this.artifactsSync.invalidate();
-        this.feedSync.invalidate();
-        log.log('🔄 #init: All syncs invalidated, including artifacts');
+        log.log('🔄 #init: All syncs invalidated');
 
         // Mark UI ready as soon as sessions load. Machines sync may hang
         // when encryption keys are unavailable (e.g. V1 auth fallback) —
@@ -366,7 +361,9 @@ class Sync {
 
     onSessionVisible = (sessionId: string) => {
         releaseSpawnedSession(sessionId);
-        this.historyPrefetchSessions.add(sessionId);
+        // The browser keeps decrypted history in memory. Only page when
+        // the reader approaches the oldest row, including invisible pages.
+        if (Platform.OS !== 'web') this.historyPrefetchSessions.add(sessionId);
         this.refreshSessionData(sessionId);
         // Also cover focus arriving while the speculative first page is still
         // being decrypted. Revalidate first so a newer ExitPlanMode can cancel
@@ -747,7 +744,9 @@ class Sync {
 
         let modeMeta: ReturnType<typeof resolveMessageModeMeta>;
         try {
-            modeMeta = resolveMessageModeMeta(session, storage.getState().settings);
+            const state = storage.getState();
+            const machineModels = state.machines?.[session.metadata?.machineId ?? '']?.metadata?.codexModels;
+            modeMeta = resolveMessageModeMeta(session, state.settings, machineModels);
         } catch (error) {
             if (error instanceof UnsupportedPermissionModeError) {
                 // Refuse loudly instead of substituting a mode: swapping in a
@@ -1260,40 +1259,15 @@ class Sync {
 
     private fetchSessions = async () => {
         if (!this.credentials) return;
-        const avatarsBeforeFetch = storage.getState().sessions;
+        const beforeFetch = storage.getState().sessions;
 
-        const API_ENDPOINT = getServerUrl();
-        const response = await fetch(`${API_ENDPOINT}/v1/sessions`, {
-            headers: {
-                'Authorization': `Bearer ${this.credentials.token}`,
-                'Content-Type': 'application/json',
-                'X-Happy-Client': getHappyClientId(),
-            }
-        });
-
-        if (!response.ok) {
-            throw new Error(`Failed to fetch sessions: ${response.status}`);
-        }
-
-        const data = await response.json();
-        const sessions = data.sessions as Array<{
-            id: string;
-            tag: string;
-            seq: number;
-            metadata: string;
-            metadataVersion: number;
-            agentState: string | null;
-            agentStateVersion: number;
-            dataEncryptionKey: string | null;
-            projectId?: string | null;
-            avatar?: unknown;
-            avatarVersion?: unknown;
-            active: boolean;
-            activeAt: number;
-            createdAt: number;
-            updatedAt: number;
-            lastMessage: ApiMessage | null;
-        }>;
+        const account = this.credentials;
+        const full = Date.now() - this.lastListing >= 86_400_000;
+        const sessions = await sessionPages(getServerUrl(), {
+            Authorization: `Bearer ${account.token}`,
+            'X-Happy-Client': getHappyClientId(),
+        }, full ? 0 : this.sessionWatermark);
+        if (account !== this.credentials) return;
 
         // Initialize all session encryptions first
         const sessionKeys = new Map<string, Uint8Array | null>();
@@ -1349,31 +1323,40 @@ class Sync {
             decryptedSessions.push(processedSession);
         }
 
-        // Thinking state exists only in activity ephemerals — the server
-        // session record has no such field, so preserve whatever we already
-        // know. Hardcoding false wipes the live state of every running session
-        // on any full refetch (notably the one `new-session` triggers), which
-        // both freezes the pulsing dot and trips the "agent just finished"
-        // unread detector in applySessions. Two deliberate details:
-        // - Resolved here, synchronously with the apply, rather than inside
-        //   the decrypt loop above: the loop awaits per session, so a snapshot
-        //   taken there can be overtaken by an activity ephemeral clearing
-        //   thinking in the meantime.
-        // - Gated on `active`: a dead session can never send the clearing
-        //   ephemeral, so a preserved `true` would otherwise be immortal.
+        // The list and the socket run independently. Each encrypted field
+        // has its own version. A heartbeat can also arrive while we're
+        // decrypting and can be ahead of the relay's persisted activeAt.
+        if (account !== this.credentials) return;
         const current = storage.getState().sessions;
-        this.applySessions(decryptedSessions.map(s => ({
-            ...s,
-            // A live replacement or removal received during this fetch wins over its snapshot.
-            ...((current[s.id]?.avatarRevision !== undefined && s.avatarRevision !== undefined
-                ? current[s.id].avatarRevision! > s.avatarRevision
-                : current[s.id]?.avatarUpdateSeq !== avatarsBeforeFetch[s.id]?.avatarUpdateSeq)
-                ? { avatarDescriptor: current[s.id]?.avatarDescriptor, avatar: current[s.id]?.avatar, avatarRevision: current[s.id]?.avatarRevision }
-                : { avatar: sameSessionAvatar(s.avatarDescriptor, current[s.id]?.avatarDescriptor) ? current[s.id]?.avatar ?? null : null }),
-            avatarUpdateSeq: current[s.id]?.avatarUpdateSeq,
-            thinking: s.active ? (current[s.id]?.thinking ?? false) : false,
-            thinkingAt: s.active ? (current[s.id]?.thinkingAt ?? 0) : 0,
-        })));
+        this.applySessions(decryptedSessions.filter(s => !beforeFetch[s.id] || current[s.id]).map(s => {
+            const live = current[s.id];
+            if (!live) return s;
+            const keepAvatar = live.avatarRevision !== undefined && s.avatarRevision !== undefined
+                ? live.avatarRevision > s.avatarRevision
+                : live.avatarUpdateSeq !== beforeFetch[s.id]?.avatarUpdateSeq;
+            const keepActivity = live.activeAt > s.activeAt ||
+                (live.activeAt === s.activeAt && live.active !== beforeFetch[s.id]?.active);
+            const active = keepActivity ? live.active : s.active;
+            return {
+                ...s,
+                ...(live.metadataVersion > s.metadataVersion
+                    ? { metadata: live.metadata, metadataVersion: live.metadataVersion } : {}),
+                ...(live.agentStateVersion > s.agentStateVersion
+                    ? { agentState: live.agentState, agentStateVersion: live.agentStateVersion } : {}),
+                ...(keepAvatar
+                    ? { avatarDescriptor: live.avatarDescriptor, avatar: live.avatar, avatarRevision: live.avatarRevision }
+                    : { avatar: sameSessionAvatar(s.avatarDescriptor, live.avatarDescriptor) ? live.avatar ?? null : null }),
+                avatarUpdateSeq: live.avatarUpdateSeq,
+                updatedAt: live.updatedAt > s.updatedAt ? live.updatedAt : s.updatedAt,
+                active,
+                activeAt: keepActivity ? live.activeAt : s.activeAt,
+                // Thinking is socket-only and must clear when the chat ends.
+                thinking: active && live.thinking,
+                thinkingAt: active ? live.thinkingAt : 0,
+            };
+        }));
+        for (const row of sessions) this.sessionWatermark = Math.max(this.sessionWatermark, row.updatedAt);
+        if (full) this.lastListing = Date.now();
         this.projectsSync.invalidate();
         log.log(`📥 fetchSessions completed - processed ${decryptedSessions.length} sessions`);
         // Machine-readable for scripts/perf-e2e.mjs, which deep-links through
@@ -2367,14 +2350,15 @@ class Sync {
         preloadSignal?: AbortSignal,
     ) => {
         const response = await apiSocket.request(
-            `/v3/sessions/${sessionId}/messages?before_seq=${SEQ_BACKWARD_INITIAL_SENTINEL}&limit=100`,
+            `/v3/sessions/${sessionId}/messages?before_seq=${SEQ_BACKWARD_INITIAL_SENTINEL}&limit=200`,
             { signal: preloadSignal },
         );
         if (!response.ok) {
             throw new Error(`Failed to fetch initial page for ${sessionId}: ${response.status}`);
         }
         const data = await response.json() as V3GetSessionMessagesResponse;
-        const messages = Array.isArray(data.messages) ? data.messages : [];
+        const page = Array.isArray(data.messages) ? data.messages : [];
+        const messages = messageWindow(page, true);
 
         await this.applyFetchedMessages(sessionId, encryption, messages, preloadSignal);
 
@@ -2393,7 +2377,7 @@ class Sync {
         // Even a valid page can contain only non-rendering protocol records.
         storage.getState().applyMessagesLoaded(sessionId);
         storage.getState().applyOlderMessagesPagination(sessionId, {
-            hasMore: !!data.hasMore && messages.length > 0
+            hasMore: (!!data.hasMore || messages.length < page.length) && messages.length > 0
         });
     }
 
@@ -2450,6 +2434,7 @@ class Sync {
             if (!decrypted) continue;
             const normalized = normalizeRawMessage(decrypted.id, decrypted.localId, decrypted.createdAt, decrypted.content);
             if (normalized) {
+                if (decrypted.seq != null) normalized.seq = decrypted.seq;
                 normalizedMessages.push(normalized);
             }
         }
@@ -2505,7 +2490,8 @@ class Sync {
                     throw new Error(`Failed to load older messages for ${sessionId}: ${response.status}`);
                 }
                 const data = await response.json() as V3GetSessionMessagesResponse;
-                const messages = Array.isArray(data.messages) ? data.messages : [];
+                const page = Array.isArray(data.messages) ? data.messages : [];
+                const messages = messageWindow(page, false);
 
                 await this.applyFetchedMessages(sessionId, encryption, messages);
 
@@ -2520,7 +2506,7 @@ class Sync {
                     this.sessionOldestSeq.set(sessionId, minSeq);
                 }
                 storage.getState().applyOlderMessagesPagination(sessionId, {
-                    hasMore: !!data.hasMore && advanced
+                    hasMore: (!!data.hasMore || messages.length < page.length) && advanced
                 });
                 return advanced;
             });
@@ -2562,11 +2548,6 @@ class Sync {
 
             this.sessionsSync.invalidate();
             this.machinesSync.invalidate();
-            log.log('🔌 Socket reconnected: Invalidating artifacts sync');
-            this.artifactsSync.invalidate();
-            this.friendsSync.invalidate();
-            this.friendRequestsSync.invalidate();
-            this.feedSync.invalidate();
             // Refresh the open chat's message log. The socket dropped (foreground
             // network blip, server restart, or returning from background), so any
             // messages produced during the gap were missed — there was no live
@@ -2617,6 +2598,7 @@ class Sync {
                 const decrypted = await encryption.decryptMessage(updateData.body.message);
                 if (decrypted) {
                     lastMessage = normalizeRawMessage(decrypted.id, decrypted.localId, decrypted.createdAt, decrypted.content);
+                    if (lastMessage && decrypted.seq != null) lastMessage.seq = decrypted.seq;
 
                     // Check for task lifecycle events to update thinking state
                     // This ensures UI updates even if volatile activity updates are lost
@@ -2741,45 +2723,50 @@ class Sync {
                     return;
                 }
 
-                const agentState = updateData.body.agentState && sessionEncryption
+                const incomingState = updateData.body.agentState
                     ? await sessionEncryption.decryptAgentState(updateData.body.agentState.version, updateData.body.agentState.value)
-                    : session.agentState;
-                const metadata = updateData.body.metadata && sessionEncryption
+                    : null;
+                const incomingMetadata = updateData.body.metadata
                     ? await sessionEncryption.decryptMetadata(updateData.body.metadata.version, updateData.body.metadata.value)
-                    : session.metadata;
+                    : null;
 
+                // Re-read after both awaits. A heartbeat or another session
+                // field may have landed during decryption, or the chat closed.
+                session = storage.getState().sessions[updateData.body.id];
+                if (!session) return;
+                const stateUpdate = updateData.body.agentState;
+                const metadataUpdate = updateData.body.metadata;
+                const applyState = stateUpdate && stateUpdate.version >= session.agentStateVersion;
+                const applyMetadata = metadataUpdate && metadataUpdate.version >= session.metadataVersion;
+                const agentState = applyState ? incomingState : session.agentState;
+                const metadata = applyMetadata ? incomingMetadata : session.metadata;
                 const nextProjectId = updateData.body.projectId !== undefined
                     ? updateData.body.projectId
                     : session.projectId;
-                const latestAvatar = storage.getState().sessions[session.id] ?? session;
                 const incomingAvatarRevision = updateData.body.avatarVersion ?? updateData.body.avatar?.version;
-                const avatarChanged = updateData.body.avatar !== undefined && (incomingAvatarRevision !== undefined && latestAvatar.avatarRevision !== undefined
-                    ? incomingAvatarRevision > latestAvatar.avatarRevision
-                    : updateData.seq > (latestAvatar.avatarUpdateSeq ?? -1));
-                if (updateData.body.avatar !== undefined && !avatarChanged && !updateData.body.metadata && !updateData.body.agentState && updateData.body.projectId === undefined) return;
-                const nextAvatarDescriptor = avatarChanged ? updateData.body.avatar : latestAvatar.avatarDescriptor;
+                const avatarChanged = updateData.body.avatar !== undefined && (incomingAvatarRevision !== undefined && session.avatarRevision !== undefined
+                    ? incomingAvatarRevision > session.avatarRevision
+                    : updateData.seq > (session.avatarUpdateSeq ?? -1));
+                if (!avatarChanged && !applyMetadata && !applyState && updateData.body.projectId === undefined) return;
+                const nextAvatarDescriptor = avatarChanged ? updateData.body.avatar : session.avatarDescriptor;
                 this.applySessions([{
                     ...session,
                     avatarDescriptor: nextAvatarDescriptor,
-                    avatar: sameSessionAvatar(nextAvatarDescriptor, latestAvatar.avatarDescriptor) ? latestAvatar.avatar : null,
-                    avatarUpdateSeq: avatarChanged ? updateData.seq : latestAvatar.avatarUpdateSeq,
-                    avatarRevision: avatarChanged ? incomingAvatarRevision : latestAvatar.avatarRevision,
+                    avatar: sameSessionAvatar(nextAvatarDescriptor, session.avatarDescriptor) ? session.avatar : null,
+                    avatarUpdateSeq: avatarChanged ? updateData.seq : session.avatarUpdateSeq,
+                    avatarRevision: avatarChanged ? incomingAvatarRevision : session.avatarRevision,
                     agentState,
-                    agentStateVersion: updateData.body.agentState
-                        ? updateData.body.agentState.version
-                        : session.agentStateVersion,
+                    agentStateVersion: applyState ? stateUpdate.version : session.agentStateVersion,
                     metadata,
-                    metadataVersion: updateData.body.metadata
-                        ? updateData.body.metadata.version
-                        : session.metadataVersion,
+                    metadataVersion: applyMetadata ? metadataUpdate.version : session.metadataVersion,
                     projectId: nextProjectId,
-                    updatedAt: updateData.createdAt,
+                    updatedAt: session.updatedAt > updateData.createdAt ? session.updatedAt : updateData.createdAt,
                     seq: updateData.seq
                 }]);
                 if (nextProjectId !== session.projectId) this.projectsSync.invalidate();
 
                 // Invalidate git status when agent state changes (files may have been modified)
-                if (updateData.body.agentState) {
+                if (applyState) {
                     gitStatusSync.invalidate(updateData.body.id);
 
                     // Check for new permission requests and notify voice assistant
@@ -2999,9 +2986,6 @@ class Sync {
             });
             
             // Invalidate friends data to refresh with latest changes
-            this.friendsSync.invalidate();
-            this.friendRequestsSync.invalidate();
-            this.feedSync.invalidate();
         } else if (updateData.body.t === 'new-artifact') {
             log.log('📦 Received new-artifact update');
             const artifactUpdate = updateData.body;
@@ -3059,7 +3043,6 @@ class Sync {
             if (!existingArtifact) {
                 console.error(`Artifact ${artifactId} not found in storage`);
                 // Fetch all artifacts to sync
-                this.artifactsSync.invalidate();
                 return;
             }
             
@@ -3068,7 +3051,6 @@ class Sync {
                 let dataEncryptionKey = this.artifactDataKeys.get(artifactId);
                 if (!dataEncryptionKey) {
                     console.error(`Encryption key not found for artifact ${artifactId}, fetching artifacts`);
-                    this.artifactsSync.invalidate();
                     return;
                 }
                 

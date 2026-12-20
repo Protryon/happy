@@ -270,7 +270,7 @@ const LegacyAllFilesDiffView = React.memo(function LegacyAllFilesDiffView({
                 : { additions: countLines(content.contents), deletions: 0 };
         return {
             path: file.fullPath,
-            kind: file.status === 'untracked' ? 'added' : file.status === 'deleted' ? 'deleted' : 'modified',
+            kind: file.status === 'untracked' ? 'added' : file.status,
             additions: stats.additions,
             deletions: stats.deletions,
             error: result?.error ?? null,

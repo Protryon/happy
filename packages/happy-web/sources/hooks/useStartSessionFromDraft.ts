@@ -1,3 +1,4 @@
+import { spawnLogin, type LoginChoice } from '@/sync/agentAccounts';
 import * as React from 'react';
 import { storage, useAllMachines, useSetting } from '@/sync/storage';
 import { getCodeAgentDefaults, resolveAgentDefaultConfig, retireModelMode } from '@/sync/agentDefaults';
@@ -79,6 +80,8 @@ export interface StartSessionOverrides {
      */
     selectedProjectId?: string | null;
     agentType?: NewSessionAgentType;
+    /** A sibling tab supplies its own login. Null explicitly picks the computer's default. */
+    login?: LoginChoice | null;
     permissionMode?: PermissionModeKey | null;
     modelMode?: string | null;
     effortLevel?: string | null;
@@ -370,7 +373,7 @@ export function useStartSessionFromDraft() {
                 modelMode: rigCreation.defaultModelKey ?? '',
                 effortLevel: rigCreation.defaultEffortForModel(rigCreation.defaultModelKey),
             }
-            : resolveAgentDefaultConfig(defaultOverrides, agentType, machine.metadata?.happyCliVersion);
+            : resolveAgentDefaultConfig(defaultOverrides, agentType, machine.metadata?.happyCliVersion, machine.metadata?.codexModels);
         const permission = resolveOption<{ key: string }>(
             // The daemon machine's CLI is what will parse the mode; older CLIs
             // drop the whole prompt on modes they do not know (e.g. `auto`).
@@ -388,7 +391,7 @@ export function useStartSessionFromDraft() {
         const model = resolveOption<{ key: string }>(
             rigCreation?.models ?? includeConfiguredModel(
                 agentType,
-                getHardcodedModelModes(agentType, t),
+                getHardcodedModelModes(agentType, t, machine.metadata?.codexModels, machine.metadata?.happyCliVersion),
                 defaults.modelMode,
             ),
             agentChanged
@@ -400,7 +403,7 @@ export function useStartSessionFromDraft() {
         const effort = resolveOption<{ key: string }>(
             rigCreation
                 ? rigCreation.effortsForModel(model?.key).map((key) => ({ key, name: key }))
-                : getEffortLevelsForModel(agentType, model?.key ?? 'default'),
+                : getEffortLevelsForModel(agentType, model?.key ?? 'default', undefined, machine.metadata?.codexModels),
             agentChanged
                 ? [effortDefault]
                 : [draft.effortLevel, effortDefault],
@@ -423,7 +426,7 @@ export function useStartSessionFromDraft() {
             // session being started is still the one that was asked for — and
             // treating it as a mismatch would put down every start made from a
             // chat's own `+`, which supplies all of them.
-            const targetUnchanged = (['selectedMachineId', 'selectedPath', 'agentType', 'permissionMode', 'modelMode', 'effortLevel', 'sessionType', 'worktreeKey'] as const)
+            const targetUnchanged = (['selectedMachineId', 'selectedPath', 'agentType', 'login', 'permissionMode', 'modelMode', 'effortLevel', 'sessionType', 'worktreeKey'] as const)
                 .every(key => draftOverrides[key] !== undefined || current[key] === draft[key]);
             // A bot is only ever created from the composer — no override names
             // one — so these are always read straight off the draft.
@@ -503,9 +506,11 @@ export function useStartSessionFromDraft() {
             : requestedWorktree;
         // Reused across every retry of this exact request so a second press of
         // Start is deduped by Rig instead of spawning a second session.
+        const agentAccount = spawnLogin(machine, agentType, draft.login ?? undefined);
         const clientRequestId = resolveSpawnRequestId(buildSpawnRequestSignature({
             machineId: machine.id,
             agent: agentType,
+            agentAccount,
             // Two catalog projects share the same empty path, so the project itself is what
             // distinguishes them: without it, starting in one would be deduped into the other.
             place: draftProjectId ? projectPlaceKey(draftProjectId) : selectedPath,
@@ -602,6 +607,7 @@ export function useStartSessionFromDraft() {
                         directory: spawnDirectory,
                         approvedNewDirectoryCreation,
                         agent: agentType,
+                        agentAccount,
                         // Codex Default is a concrete ask-first policy, not an
                         // ambient absence of an override.
                         permissionMode: agentType === 'codex' || permission.key !== 'default'

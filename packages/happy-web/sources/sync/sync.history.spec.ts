@@ -1,9 +1,11 @@
+import { messageWindow } from './messageWindow';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { describe, expect, it, vi } from 'vitest';
 import { createReducer, reducer } from './reducer/reducer';
 import { normalizeRawMessage, RawRecordSchema } from './typesRaw';
-import { messageSortKey } from './typesMessage';
+import { newestFirst } from './typesMessage';
+import { mergeMessages } from './mergeMessages';
 import { messagePlanMode } from './messagePlanMode';
 import { AsyncLock } from '@/utils/lock';
 
@@ -42,7 +44,7 @@ function setup(rows: ReturnType<typeof record>[], archived = false) {
     let state: any = { sessions: { session: { id: 'session', active: !archived, metadata: null, agentState: null } }, sessionMessages: {} };
     Object.assign(state, compile(`return ({${adapters.join(',')}});`, {
         set: (update: (state: any) => any) => { state = update(state); },
-        createReducer, reducer, messageSortKey, messagePlanMode, rigSendsMessageReceipts: () => false,
+        createReducer, reducer, newestFirst, mergeMessages, messagePlanMode, rigSendsMessageReceipts: () => false,
     }));
     const storage = { getState: () => state };
     const request = vi.fn(async (url: string) => {
@@ -53,7 +55,7 @@ function setup(rows: ReturnType<typeof record>[], archived = false) {
         return { ok: true, status: 200, json: async () => ({ messages: matching.slice(0, 100), hasMore: matching.length > 100 }) };
     });
     const Harness = compile(`class Sync { ${methods.join('\n')} }; return Sync;`, {
-        storage, apiSocket: { request }, normalizeRawMessage, SEQ_BACKWARD_INITIAL_SENTINEL: 2147483647,
+        storage, apiSocket: { request }, messageWindow, normalizeRawMessage, SEQ_BACKWARD_INITIAL_SENTINEL: 2147483647,
         log: { log() {} }, setTimeout: (resolve: () => void) => resolve(),
     });
     const sync = new Harness();

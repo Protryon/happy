@@ -2,7 +2,9 @@ export type ResumeCommandMetadata = {
     path?: string | null;
     os?: string | null;
     flavor?: string | null;
+    agentAccountId?: string | null;
     claudeSessionId?: string | null;
+    acpSessionId?: string | null;
     codexThreadId?: string | null;
     client?: { id?: string | null } | null;
     capabilities?: { resume?: boolean | null } | null;
@@ -29,11 +31,20 @@ function buildResumeInvocation(metadata: ResumeCommandMetadata): string | null {
     if (metadata.client?.id === 'rig' || metadata.capabilities?.resume === false) {
         return null;
     }
+    function argument(value: string) {
+        if (/^[a-zA-Z0-9._:-]+$/.test(value)) return value;
+        return isWindows(metadata) ? quotePowerShellPath(value) : quotePosixPath(value);
+    }
+    // Transcripts live under the harness login that created them.
+    const account = metadata.agentAccountId ? ` --account ${argument(metadata.agentAccountId)}` : '';
     if ((metadata.flavor === 'codex' || metadata.flavor === 'openai' || metadata.flavor === 'gpt') && metadata.codexThreadId) {
-        return `happy codex --resume ${metadata.codexThreadId}`;
+        return `happy codex --resume ${argument(metadata.codexThreadId)}${account}`;
+    }
+    if (metadata.flavor === 'agy' && metadata.acpSessionId) {
+        return `happy agy --resume ${argument(metadata.acpSessionId)}${account}`;
     }
     if (metadata.claudeSessionId) {
-        return `happy claude --resume ${metadata.claudeSessionId}`;
+        return `happy claude --resume ${argument(metadata.claudeSessionId)}${account}`;
     }
     return null;
 }

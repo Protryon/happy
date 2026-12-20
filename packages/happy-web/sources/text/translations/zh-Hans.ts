@@ -578,6 +578,14 @@ export const zhHans: TranslationStructure = {
         output: '输出',
     },
 
+    portal: {
+        login: "账号",
+        switchFailed: "无法切换账号",
+        subagent: "子智能体",
+        running: ({ count }: { count: number }) => `${count} 个智能体正在运行`,
+        toolCalls: ({ count }: { count: number }) => `调用工具 ${count} 次`,
+    },
+
     toolGroup: {
         ran: '已执行',
         edited: '已编辑',

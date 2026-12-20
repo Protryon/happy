@@ -78,6 +78,7 @@ vi.mock('@/components/navigation/MobileHeaderScrim', () => ({
     MOBILE_STRONG_HEADER_SCRIM_RESTING_OPACITY: 0,
     MOBILE_STRONG_HEADER_SCRIM_UNDERLAP_OPACITY: 1,
 }));
+vi.mock('@/auth/AuthContext', () => ({ useAuth: () => ({ isAuthenticated: true }) }));
 vi.mock('expo-router', async () => {
     const ReactModule = await import('react');
     return {
@@ -85,6 +86,7 @@ vi.mock('expo-router', async () => {
             Screen: (props: any) => ReactModule.createElement('StackScreen', props),
         }),
         useRouter: () => ({ push: state.push, back: state.back }),
+        usePathname: () => '/session/session-id',
         useLocalSearchParams: () => state.params,
     };
 });
@@ -101,6 +103,7 @@ vi.mock('@/components/Deferred', async () => {
     const ReactModule = await import('react');
     return { Deferred: (props: any) => ReactModule.createElement('Deferred', props, props.children) };
 });
+vi.mock('@/hooks/useNavigateToSession', () => ({ navigateToSession: vi.fn() }));
 vi.mock('@/components/tools/ToolFullView', async () => {
     const ReactModule = await import('react');
     return { ToolFullView: (props: any) => ReactModule.createElement('ToolFullView', props) };

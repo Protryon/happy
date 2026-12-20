@@ -105,7 +105,13 @@ export function isOtherParticipantMessage(message: Pick<UserTextMessage, 'author
     return message.author !== undefined && message.author.owner !== true;
 }
 
-export type Message = UserTextMessage | AgentTextMessage | ToolCallMessage | ModeSwitchMessage;
+export type Message = (UserTextMessage | AgentTextMessage | ToolCallMessage | ModeSwitchMessage) & { seq?: number };
+
+// The relay timestamps a whole batch in one millisecond. Keep receipt
+// ordering first, then use the server sequence to break ties consistently.
+export function newestFirst(a: Message, b: Message): number {
+    return messageSortKey(b) - messageSortKey(a) || (b.seq ?? 0) - (a.seq ?? 0);
+}
 
 /**
  * Added to a pending message's own timestamp to park it past every real one,

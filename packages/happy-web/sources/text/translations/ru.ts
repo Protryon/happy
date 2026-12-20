@@ -593,6 +593,14 @@ export const ru: TranslationStructure = {
         output: 'Результат',
     },
 
+    portal: {
+        login: "Аккаунт",
+        switchFailed: "Не удалось сменить аккаунт",
+        subagent: "Субагент",
+        running: ({ count }: { count: number }) => `${count} ${plural({ count, one: 'активный агент', few: 'активных агента', many: 'активных агентов' })}`,
+        toolCalls: ({ count }: { count: number }) => `${count} ${plural({ count, one: 'вызов', few: 'вызова', many: 'вызовов' })} инструментов`,
+    },
+
     toolGroup: {
         ran: 'Выполнено',
         edited: 'Отредактировано',

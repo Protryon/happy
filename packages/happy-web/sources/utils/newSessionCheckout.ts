@@ -34,6 +34,7 @@ export function newSessionLikeSession(session: Session): StartSessionOverrides {
     const metadata = session.metadata;
     const path = metadata?.path?.trim() || '';
     const rig = isRigMetadata(metadata);
+    const agentType = agentTypeOf(session);
     // Rig keeps the live pick in its metadata and only mirrors it onto the
     // session once something changes it, so the mirror cannot be read alone.
     const modelMode = session.modelMode ?? (rig ? getRigSelectedModelKey(metadata) : null);
@@ -47,7 +48,10 @@ export function newSessionLikeSession(session: Session): StartSessionOverrides {
         selectedPath: path ? formatPathRelativeToHome(path, metadata?.homeDir ?? undefined) : null,
         sessionType: 'simple',
         worktreeKey: null,
-        agentType: agentTypeOf(session),
+        agentType,
+        login: metadata?.machineId && metadata.agentAccountId && !rig
+            ? { machineId: metadata.machineId, agent: agentType, id: metadata.agentAccountId }
+            : null,
         permissionMode: (permissionMode ?? null) as PermissionModeKey | null,
         modelMode,
         effortLevel: session.effortLevel ?? (rig ? getRigReasoningSelection(metadata, modelMode) : null),

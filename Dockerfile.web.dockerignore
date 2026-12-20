@@ -1,0 +1,15 @@
+**
+!.npmrc
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!packages/happy-wire/**
+!packages/happy-web/**
+**/node_modules
+**/dist
+**/.env*
+**/.expo
+**/coverage
+**/*.tsbuildinfo
+**/test-results
+**/playwright-report

@@ -28,6 +28,7 @@ To undo: `npm unlink -g happy && npm i -g happy@latest`.
     packages/happy-server-rs # Rust sync server (Dockerfile.server), deployed from the private cluster repo
     packages/happy-ios     # native Swift/UIKit client
     packages/happy-android # native Kotlin/Compose client
+    packages/happy-web     # Expo Router browser portal for the CLI relay
     packages/happy-wire    # shared Zod schemas + wire types
 
 ## happy-cli
@@ -99,8 +100,16 @@ Use `packages/happy-ios` (Swift/UIKit) and `packages/happy-android`
 Agent device builds and tests run on Kirill's Mac Mini over SSH.
 
 Translations are plain JSON in `packages/happy-i18n`; its README
-lists the dependency-free JavaScript generators. The Expo app, web export,
+lists the dependency-free JavaScript generators. The Expo mobile app,
 Tauri shell, Expo gym and remote JS log receiver are retired.
+
+## Web portal
+
+For web-only work, skip CLI installation. From the repository root run
+`pnpm install --frozen-lockfile --ignore-scripts`, build
+`pnpm --filter @slopus/happy-wire build`, then run `pnpm web`.
+`pnpm --filter happy-web build` produces a static export. See
+`packages/happy-web/README.md` for self-hosting and the isolated relay test.
 
 ## Cross-cutting
 

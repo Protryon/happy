@@ -1,3 +1,4 @@
+import { isAxiosError } from 'axios';
 import React, { useState } from 'react';
 import { Platform, View, Text, TextInput, ScrollView, KeyboardAvoidingView } from 'react-native';
 import { useRouter } from 'expo-router';
@@ -66,32 +67,32 @@ export default function Restore() {
             return;
         }
 
+        let normalized: string;
+        let bytes: Uint8Array;
         try {
-            // Normalize the key (handles both base64url and formatted input)
-            const normalizedKey = normalizeSecretKey(trimmedKey);
-
-            // Validate the secret key format
-            const secretBytes = decodeBase64(normalizedKey, 'base64url');
-            if (secretBytes.length !== 32) {
-                throw new Error('Invalid secret key length');
-            }
-
-            // Get token from secret
-            const token = await authGetToken(secretBytes);
-            if (!token) {
-                throw new Error('Failed to authenticate with provided key');
-            }
-
-            // Login with new credentials
-            await auth.login(token, normalizedKey);
-
-            // Straight home. A plain back() landed on the QR restore screen
-            // underneath, which then restarted its own pairing.
-            router.dismissTo('/');
-
-        } catch (error) {
-            console.error('Restore error:', error);
+            normalized = normalizeSecretKey(trimmedKey);
+            bytes = decodeBase64(normalized, 'base64url');
+            if (bytes.length !== 32) throw new Error();
+        } catch {
             Modal.alert(t('common.error'), t('connect.invalidSecretKey'));
+            return;
+        }
+
+        let token: string;
+        try {
+            token = await authGetToken(bytes);
+            if (!token) throw new Error();
+        } catch (error) {
+            // Do not log the key, request or headers on a failed restore.
+            const offline = isAxiosError(error) && !error.response;
+            Modal.alert(t('common.error'), offline ? t('server.failedToConnectToServer') : t('errors.authenticationFailed'));
+            return;
+        }
+        try {
+            await auth.login(token, normalized);
+            router.dismissTo('/');
+        } catch {
+            Modal.alert(t('common.error'), t('onboarding.browserLoginFailed'));
         }
     };
 
@@ -114,7 +115,9 @@ export default function Restore() {
                         placeholderTextColor={theme.colors.input.placeholder}
                         value={restoreKey}
                         onChangeText={setRestoreKey}
-                        autoCapitalize="characters"
+                        autoCapitalize="none"
+                        autoComplete="off"
+                        spellCheck={false}
                         autoCorrect={false}
                         autoFocus
                         multiline={true}

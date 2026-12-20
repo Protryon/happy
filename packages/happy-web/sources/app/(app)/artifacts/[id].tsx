@@ -271,7 +271,7 @@ export default function ArtifactDetailScreen() {
 
                     <View style={styles.bodyContainer}>
                         {artifact.body ? (
-                            <MarkdownView markdown={artifact.body} />
+                            <MarkdownView document markdown={artifact.body} />
                         ) : (
                             <Text style={styles.emptyBody}>
                                 No content

@@ -24,6 +24,7 @@ import { randomUUID } from 'expo-crypto';
 export type SpawnRequestSignatureInput = {
     machineId: string | null;
     agent: string;
+    agentAccount?: string;
     /**
      * Where the user picked, before any worktree resolution: the directory, or the project when
      * that is what they named and only Happy Agent's catalog knows its folder.
@@ -44,6 +45,7 @@ export function buildSpawnRequestSignature(input: SpawnRequestSignatureInput): s
     return JSON.stringify([
         input.machineId ?? '',
         input.agent,
+        input.agentAccount ?? '',
         input.place,
         input.worktree ?? '',
         input.modelKey ?? '',

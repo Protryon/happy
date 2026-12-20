@@ -10,13 +10,6 @@ const config = getDefaultConfig(__dirname, {
 // Source: https://shopify.github.io/react-native-skia/docs/getting-started/installation/
 config.resolver.assetExts.push('wasm');
 
-// Exclude Tauri Rust build artifacts from Metro's file watcher.
-// Cargo writes/deletes transient files in src-tauri/target/debug/deps during
-// `tauri dev`, which crashes Metro's fallback watcher on Windows with ENOENT.
-config.resolver.blockList = [
-  /[/\\]src-tauri[/\\]target[/\\].*/,
-];
-
 // Force every preact / preact/hooks import (ESM or CJS, from any package) to
 // resolve to a SINGLE file. preact's package.json exports field maps "import"
 // to preact.mjs and "require" to preact.js, which makes Metro register two
@@ -28,6 +21,11 @@ const preactCjsPath = require.resolve('preact');
 const preactHooksCjsPath = require.resolve('preact/hooks');
 const baseResolveRequest = config.resolver.resolveRequest;
 config.resolver.resolveRequest = (context, moduleName, platform) => {
+  // Keep the web scroll correction local to FlashList's RecyclerView.
+  if (platform === 'web' && moduleName === './utils/measureLayout' &&
+      context.originModulePath.replaceAll('\\', '/').endsWith('/@shopify/flash-list/dist/recyclerview/RecyclerView.js')) {
+    return { filePath: path.join(__dirname, 'sources/polyfills/flashListLayout.web.ts'), type: 'sourceFile' };
+  }
   if (moduleName === 'preact') {
     return { filePath: preactCjsPath, type: 'sourceFile' };
   }

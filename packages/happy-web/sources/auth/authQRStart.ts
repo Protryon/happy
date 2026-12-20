@@ -30,6 +30,7 @@ export async function authQRStart(keypair: QRAuthKeyPair): Promise<boolean> {
         await axios.post(`${serverUrl}/v1/auth/account/request`, {
             publicKey: encodeBase64(keypair.publicKey),
         }, {
+            timeout: 15000,
             headers: {
                 'X-Happy-Client': getHappyClientId(),
             }

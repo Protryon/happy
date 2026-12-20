@@ -946,6 +946,7 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
     // Abort button state
     const [isAborting, setIsAborting] = React.useState(false);
     const [stopRequested, setStopRequested] = React.useState(false);
+    const abortRequest = React.useRef(0);
     const shakerRef = React.useRef<ShakeInstance>(null);
     const sendBlockShakerRef = React.useRef<ShakeInstance>(null);
     const inputRef = React.useRef<MultiTextInputHandle>(null);
@@ -980,9 +981,25 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
     // agent turn, or the eventual idle update, makes Stop eligible again.
     React.useEffect(() => {
         if (!props.showAbortButton) {
+            abortRequest.current++;
+            setIsAborting(false);
             setStopRequested(false);
         }
     }, [props.showAbortButton]);
+
+    // Acknowledging the request doesn't mean the turn stopped. Let the
+    // reader retry if the agent still reports work after ten seconds.
+    React.useEffect(() => {
+        if (!stopRequested) return;
+        const timer = setTimeout(() => {
+            // The RPC itself may still be in flight. A late response from
+            // this attempt must not undo a later Stop or disable the retry.
+            abortRequest.current++;
+            setIsAborting(false);
+            setStopRequested(false);
+        }, 10_000);
+        return () => clearTimeout(timer);
+    }, [stopRequested]);
 
     // Forward ref to the MultiTextInput
     React.useImperativeHandle(ref, () => inputRef.current!, []);
@@ -1263,6 +1280,7 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
     const handleAbortPress = React.useCallback(async () => {
         if (!props.onAbort) return;
 
+        const attempt = ++abortRequest.current;
         hapticsError();
         setStopRequested(true);
         setIsAborting(true);
@@ -1277,12 +1295,12 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
                 await new Promise(resolve => setTimeout(resolve, 300 - elapsed));
             }
         } catch (error) {
-            // Shake on error
+            if (attempt !== abortRequest.current) return;
             setStopRequested(false);
             shakerRef.current?.shake();
             console.error('Abort RPC call failed:', error);
         } finally {
-            setIsAborting(false);
+            if (attempt === abortRequest.current) setIsAborting(false);
         }
     }, [props.onAbort]);
 
@@ -1515,10 +1533,14 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
                                 </NativeSettingsMenu>
                             ) : (
                                 <Pressable
+                                    accessibilityRole="button"
+                                    accessibilityLabel="Permission, model and effort"
                                     onPress={handleSettingsPress}
                                     hitSlop={{ top: 5, bottom: 10, left: 0, right: 0 }}
                                     style={(p) => ({
                                         flexDirection: 'row',
+                                        flexShrink: 1,
+                                        gap: 8,
                                         alignItems: 'center',
                                         borderRadius: Platform.select({ default: 16, android: 20 }),
                                         paddingHorizontal: 8,
@@ -1529,6 +1551,9 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
                                     })}
                                 >
                                     <Octicons name="gear" size={16} color={theme.colors.button.secondary.tint} />
+                                    {screenWidth >= 650 && renderPermissionValue()}
+                                    {props.modelMode && renderModelValue()}
+                                    {props.effortLevel && renderEffortValue()}
                                 </Pressable>
                             )
                         )}
@@ -1570,7 +1595,7 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
                             </Pressable>
                         )}
 
-                        {props.onAbort && (
+                        {props.onAbort && props.showAbortButton && !stopRequested && (
                             <Shaker ref={shakerRef}>
                                 <Pressable
                                     style={(p) => ({
@@ -1584,6 +1609,7 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
                                         opacity: p.pressed ? 0.7 : 1,
                                     })}
                                     hitSlop={{ top: 5, bottom: 10, left: 0, right: 0 }}
+                                    accessibilityLabel="Stop"
                                     onPress={handleAbortPress}
                                     disabled={isAborting}
                                 >
@@ -1643,6 +1669,7 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
                                 opacity: p.pressed ? 0.7 : 1,
                             })}
                             hitSlop={{ top: 5, bottom: 10, left: 0, right: 0 }}
+                            accessibilityLabel="Send"
                             onPress={handleSendPress}
                             disabled={!desktopCanPressSendButton}
                         >

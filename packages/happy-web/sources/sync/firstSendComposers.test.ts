@@ -1,3 +1,4 @@
+import { spawnLogin } from './agentAccounts';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
@@ -33,10 +34,13 @@ function draft(input = 'original prompt') {
 }
 
 function newScreenBoundary() {
-    const machine = { id: 'machine', metadata: { homeDir: '/test' } };
+    const machine = { id: 'machine', metadata: {
+        homeDir: '/test',
+        agentAccounts: { claude: [{ id: 'default', label: 'Personal' }, { id: 'work', label: 'Work' }] },
+    } };
     const state = { draft: draft() };
     const scope = {
-        ...spawnLifecycle,
+        ...spawnLifecycle, spawnLogin,
         sendingRef: { current: null },
         useNewSessionDraft: { getState: () => state.draft },
         findMachineChoice: () => ({}), collectMachineChoices: () => [], allMachines: [machine], selectedMachineId: 'machine',
@@ -75,6 +79,18 @@ describe('new-session screen callback boundary', () => {
         expect(scope.machineSpawnNewSession).toHaveBeenCalledOnce();
         expect(scope.sync.sendMessage.mock.calls.map(call => call[0])).toEqual(['created', 'created']);
         expect(state.draft.setInput).toHaveBeenCalledWith('');
+    });
+
+    it('retries a failed first send under a new login in a different session', async () => {
+        const { state, scope, send } = newScreenBoundary();
+        scope.machineSpawnNewSession.mockResolvedValueOnce({ type: 'success', sessionId: 'personal' });
+        scope.machineSpawnNewSession.mockResolvedValueOnce({ type: 'success', sessionId: 'work' });
+        scope.sync.sendMessage.mockResolvedValueOnce(false).mockResolvedValue(true);
+        await send();
+        state.draft = Object.assign({}, state.draft, { login: { machineId: 'machine', agent: 'claude', id: 'work' } });
+        await send();
+        expect(scope.machineSpawnNewSession.mock.calls.map(([request]) => request.agentAccount)).toEqual([undefined, 'work']);
+        expect(scope.sync.sendMessage.mock.calls.map(([id]) => id)).toEqual(['personal', 'work']);
     });
 
     it('never sends a newer draft to the older session after hydration', async () => {
@@ -143,6 +159,8 @@ describe('chat composer callback boundary', () => {
         const scope = {
             storage: { getState: () => ({ sessions: { 'original-session': session } }) },
             isRigMetadataV1: () => true,
+            canResume: false, switching: false, resumeForSend: vi.fn(), navigate: vi.fn(),
+            Modal: { alert: vi.fn() }, t: (key: string) => key,
             sessionId: 'original-session', composerHandleRef: { current: composer },
             sendingSessionsRef: { current: new Set() }, currentSessionIdRef: { current: 'original-session' as string | null },
             selectedImages: [{ id: 'image' }], removeImage: vi.fn(), pendingCommunications: [{ id: 'question', kind: 'question' }],
@@ -150,6 +168,30 @@ describe('chat composer callback boundary', () => {
         };
         return { scope, composer, session, send: callbackAt(chatScreen, sendCallback, scope) as () => void };
     }
+
+    it('resumes once before sending and uses the returned session', async () => {
+        const { scope } = chatBoundary();
+        scope.canResume = true;
+        scope.resumeForSend.mockResolvedValue('resumed');
+        scope.sync.sendMessage.mockResolvedValue(true);
+        const send = callbackAt(chatScreen, sendCallback, scope);
+        send();
+        send();
+        expect(scope.resumeForSend).toHaveBeenCalledOnce();
+        expect(scope.sync.sendMessage).not.toHaveBeenCalled();
+        await vi.waitFor(() => expect(scope.navigate).toHaveBeenCalledWith('resumed'));
+        expect(scope.sync.sendMessage.mock.calls[0][0]).toBe('resumed');
+    });
+
+    it('leaves the draft in place when resume fails', async () => {
+        const { scope, composer } = chatBoundary();
+        scope.canResume = true;
+        scope.resumeForSend.mockRejectedValue(new Error('Machine offline'));
+        callbackAt(chatScreen, sendCallback, scope)();
+        await vi.waitFor(() => expect(scope.Modal.alert).toHaveBeenCalledWith('common.error', 'Machine offline'));
+        expect(scope.sync.sendMessage).not.toHaveBeenCalled();
+        expect(composer.clearMessage).not.toHaveBeenCalled();
+    });
 
     it.each(['failure', 'new-text', 'new-picker', 'navigation'])('preserves the correct draft and question on %s', async (change) => {
         const { scope, composer, session, send } = chatBoundary();

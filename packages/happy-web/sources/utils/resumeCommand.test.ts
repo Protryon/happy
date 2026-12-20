@@ -85,3 +85,12 @@ describe('buildResumeCommandBlock', () => {
         });
     });
 });
+
+it('resumes the transcript in its own login for each supported harness', () => {
+    expect(buildResumeCommand({ flavor: 'agy', acpSessionId: 'agy-1', agentAccountId: 'work' }))
+        .toBe('happy agy --resume agy-1 --account work');
+    expect(buildResumeCommand({ flavor: 'codex', codexThreadId: 'thread', agentAccountId: 'work' }))
+        .toBe('happy codex --resume thread --account work');
+    expect(buildResumeCommand({ flavor: 'claude', claudeSessionId: 'run', agentAccountId: 'work' }))
+        .toBe('happy claude --resume run --account work');
+});

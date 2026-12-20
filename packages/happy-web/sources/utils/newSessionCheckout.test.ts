@@ -36,6 +36,7 @@ describe('newSessionLikeSession', () => {
                 homeDir: '/Users/kirill',
                 path: '/Users/kirill/happy/.dev/worktree/fix',
                 flavor: 'codex',
+                agentAccountId: 'work',
             },
             permissionMode: 'auto',
             modelMode: 'gpt-5',
@@ -49,6 +50,7 @@ describe('newSessionLikeSession', () => {
         expect(overrides.worktreeKey).toBeNull();
         expect(overrides.selectedMachineId).toBe('machine-1');
         expect(overrides.agentType).toBe('codex');
+        expect(overrides.login).toEqual({ machineId: 'machine-1', agent: 'codex', id: 'work' });
         expect(overrides.permissionMode).toBe('auto');
         expect(overrides.modelMode).toBe('gpt-5');
         expect(overrides.effortLevel).toBe('high');
@@ -61,6 +63,7 @@ describe('newSessionLikeSession', () => {
         }));
 
         expect(overrides.input).toBe('');
+        expect(overrides.login).toBeNull();
         expect(overrides.attachments).toEqual([]);
     });
 

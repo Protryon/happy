@@ -578,6 +578,14 @@ export const ja: TranslationStructure = {
         output: '出力',
     },
 
+    portal: {
+        login: "アカウント",
+        switchFailed: "アカウントを切り替えられませんでした",
+        subagent: "サブエージェント",
+        running: ({ count }: { count: number }) => `${count} 件のエージェントが実行中`,
+        toolCalls: ({ count }: { count: number }) => `ツールの呼び出し ${count} 回`,
+    },
+
     toolGroup: {
         ran: '実行',
         edited: '編集',

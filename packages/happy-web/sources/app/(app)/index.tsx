@@ -1,4 +1,6 @@
 import { RoundButton } from "@/components/RoundButton";
+import { Modal } from '@/modal';
+import { isAxiosError } from 'axios';
 import { useAuth } from "@/auth/AuthContext";
 import { Platform } from "react-native";
 import * as React from 'react';
@@ -50,18 +52,17 @@ function Authenticated() {
 function NotAuthenticated() {
     const auth = useAuth();
     const router = useRouter();
-    const isMobile = Platform.OS === 'android' || Platform.OS === 'ios';
 
     const createAccount = async () => {
         try {
             const secret = await getRandomBytesAsync(32);
             const token = await authGetToken(secret);
-            if (token && secret) {
-                await auth.login(token, encodeBase64(secret, 'base64url'));
-                trackAccountCreated();
-            }
+            if (!token) throw new Error('No token');
+            await auth.login(token, encodeBase64(secret, 'base64url'));
+            trackAccountCreated();
         } catch (error) {
-            console.error('Error creating account', error);
+            const closed = isAxiosError(error) && error.response?.status === 403;
+            Modal.alert(t('common.error'), closed ? t('onboarding.registrationClosed') : t('errors.authenticationFailed'));
         }
     }
 
@@ -70,21 +71,16 @@ function NotAuthenticated() {
         router.push('/restore');
     };
 
-    // One filled action and one quiet text action underneath it. On a phone
-    // the restore path is rare, so it reads as a footnote; in a browser the
-    // usual way in is an account that already lives on a phone.
     return (
         <OnboardingScreen
             header={<HomeHeaderNotAuth />}
             content={<WelcomeContent />}
-            primary={isMobile ? (
-                <RoundButton title={t('onboarding.createAccount')} action={createAccount} />
-            ) : (
+            primary={<>
                 <RoundButton title={t('welcome.loginWithMobileApp')} onPress={openRestore} />
-            )}
-            secondary={isMobile
-                ? { title: t('onboarding.restoreExisting'), onPress: openRestore }
-                : { title: t('welcome.createAccount'), action: createAccount }}
+                <RoundButton size="normal" display="inverted" title={t('onboarding.restoreUseKey')}
+                    onPress={() => router.push('/restore/manual')} />
+            </>}
+            secondary={{ title: t('welcome.createAccount'), action: createAccount }}
         />
     );
 }

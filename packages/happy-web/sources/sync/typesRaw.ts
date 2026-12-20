@@ -573,6 +573,7 @@ export type NormalizedMessage = ({
     content: AgentEvent
 }) & {
     id: string,
+    seq?: number,
     localId: string | null,
     createdAt: number,
     isSidechain: boolean,

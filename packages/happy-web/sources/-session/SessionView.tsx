@@ -1,3 +1,6 @@
+import { SessionLogin } from '@/components/AgentLogin';
+import { SubagentActivity } from '@/components/SubagentActivity';
+import { useNavigateToSession } from '@/hooks/useNavigateToSession';
 import { AgentContentView } from '@/components/AgentContentView';
 import { MobileGlassBackdrop } from '@/components/MobileGlass';
 import { AgentGoalBar, type AgentGoalAction } from '@/components/AgentGoalBar';
@@ -31,7 +34,7 @@ import { sessionAbort, sessionCancelCommunication, sessionGoalAction, sessionSet
 import { dismissPendingChat, getPendingChat, setPendingChatDraft, submitPendingChat, usePendingChat, type PendingChat } from '@/sync/pendingChats';
 import { claimComposerFocus } from '@/utils/composerFocus';
 import { storage, useIsDataReady, useLocalSetting, useRealtimeStatus, useSessionGitStatus, useSessionMessages, useSessionPendingCommunications, useSessionAvatar, useSessionUsage, useSetting, useSideChatSessions } from '@/sync/storage';
-import { useSession } from '@/sync/storage';
+import { useMachine, useSession } from '@/sync/storage';
 import { getSessionForkSource } from '@/utils/sessionFork';
 import { useHappyAction } from '@/hooks/useHappyAction';
 import { HappyError } from '@/utils/errors';
@@ -875,7 +878,11 @@ export function SessionViewLoaded({
     const sessionUsage = useSessionUsage(sessionId ?? '');
     const alwaysShowContextSize = useSetting('alwaysShowContextSize');
     const experiments = useSetting('experiments');
-    const { canResume, resumeSession, resumingSession } = useSessionQuickActions(sessionOrMissing);
+    const machine = useMachine(machineId ?? '');
+    const [switching, setSwitching] = React.useState(false);
+    const navigate = useNavigateToSession();
+    const busy = sessionStatus.isConnected && sessionStatus.state !== 'waiting';
+    const { canResume, resumeSession, resumingSession, resumeForSend } = useSessionQuickActions(sessionOrMissing);
     const isDisconnected = !sessionStatus.isConnected;
     const resumeCommandBlock = session ? getResumeCommandBlock(session) : null;
 
@@ -922,7 +929,7 @@ export function SessionViewLoaded({
 
     const updateModelMode = React.useCallback((mode: ModelMode) => {
         if (!session || !sessionId) return;
-        const nextEffortLevels = getEffortLevelsForModel(flavor, mode.key, session.metadata);
+        const nextEffortLevels = getEffortLevelsForModel(flavor, mode.key, session.metadata, machine?.metadata?.codexModels);
         const currentEffortSupported = session.effortLevel
             ? nextEffortLevels.some((level) => level.key === session.effortLevel)
             : true;
@@ -930,7 +937,7 @@ export function SessionViewLoaded({
             modelMode: mode.key,
             ...(!currentEffortSupported ? { effortLevel: mode.defaultThinkingLevel ?? null } : {}),
         });
-    }, [sessionId, flavor, session]);
+    }, [sessionId, flavor, session, machine]);
 
     const updateEffortLevel = React.useCallback((level: EffortLevel) => {
         if (sessionId) sessionSetAgentModes(sessionId, { effortLevel: level.key });
@@ -960,7 +967,7 @@ export function SessionViewLoaded({
             composer?.clearMessage();
             return;
         }
-        if (sendingSessionsRef.current.has(sessionId)) return;
+        if (switching || sendingSessionsRef.current.has(sessionId)) return;
         const liveMessage = composer?.getMessage() ?? '';
         const draftUpdatedAt = storage.getState().sessions[sessionId]?.draftUpdatedAt;
         if (liveMessage.trim() || selectedImages.length > 0) {
@@ -974,7 +981,8 @@ export function SessionViewLoaded({
                     // blocked, then dismiss the forms. This keeps the regular text
                     // available as the user's custom response before the agent is
                     // allowed to continue its turn.
-                    const accepted = await sync.sendMessage(sessionId, liveMessage, {
+                    const destination = canResume ? await resumeForSend() : sessionId;
+                    const accepted = await sync.sendMessage(destination, liveMessage, {
                         source: 'chat',
                         attachments,
                         awaitDelivery: communicationsToDismiss.length > 0,
@@ -991,6 +999,7 @@ export function SessionViewLoaded({
                         },
                     });
                     if (!accepted) return;
+                    if (destination !== sessionId && currentSessionIdRef.current === sessionId) navigate(destination);
                     const dismissals = await Promise.allSettled(communicationsToDismiss.map(communication => (
                         sessionCancelCommunication(sessionId, communication.id, communication.kind)
                     )));
@@ -1000,18 +1009,18 @@ export function SessionViewLoaded({
                         }
                     }
                 } catch (error) {
-                    console.error('Failed to send message while dismissing agent questions:', error);
+                    Modal.alert(t('common.error'), error instanceof Error ? error.message : 'Failed to send message');
                 } finally {
                     sendingSessionsRef.current.delete(sessionId);
                 }
             })();
         }
-    }, [sessionId, pendingChatId, selectedImages, removeImage, pendingCommunications]);
+    }, [sessionId, pendingChatId, selectedImages, removeImage, pendingCommunications, canResume, resumeForSend, navigate, switching]);
 
     const handleAbort = React.useCallback(() => {
         // Stop cancels only the active turn. Permission, model, and effort are
         // session choices and must remain sticky for the next message.
-        if (sessionId) sessionAbort(sessionId);
+        if (sessionId) return sessionAbort(sessionId);
     }, [sessionId]);
 
     const handleFileViewerPress = React.useCallback(() => {
@@ -1182,20 +1191,12 @@ export function SessionViewLoaded({
                 onEffortLevelChange={session && isRigReasoningSelectionEnabled(session.metadata) ? updateEffortLevel : undefined}
                 metadata={composerSession?.metadata ?? null}
                 connectionStatus={session ? connectionStatus : undefined}
-                blockSend={isRig && session?.thinking && session.metadata?.capabilities?.steering !== true}
+                blockSend={switching || (isRig && session?.thinking && session.metadata?.capabilities?.steering !== true)}
                 onSend={handleSend}
-                onMicPress={(embedded || isDisconnected) ? undefined : micButtonState.onMicPress}
-                isMicActive={(embedded || isDisconnected) ? false : micButtonState.isMicActive}
+                onMicPress={undefined}
+                isMicActive={false}
                 onAbort={!session || isDisconnected || !rigCanAbort(session.metadata) ? undefined : handleAbort}
-                showAbortButton={!!session && rigCanAbort(session.metadata) && (
-                    sessionStatus.state === 'thinking'
-                    // A pending selection or permission request parks the agent inside
-                    // a tool call. Keep Stop reachable on every platform while either
-                    // kind of user action is outstanding.
-                    || sessionStatus.state === 'permission_required'
-                    || sessionStatus.state === 'input_required'
-                    || (Platform.OS === 'web' && sessionStatus.state === 'waiting')
-                )}
+                showAbortButton={!!session && rigCanAbort(session.metadata) && busy}
                 onFileViewerPress={session && experiments && !isTablet && rigCanBrowseFiles(session.metadata) && rigCanReadFiles(session.metadata) ? handleFileViewerPress : undefined}
                 selectedImages={canUseAttachments ? selectedImages : undefined}
                 onPickImages={canUseAttachments ? attachImages : undefined}
@@ -1229,7 +1230,7 @@ export function SessionViewLoaded({
             <CenteredInputWidth horizontalPadding={sessionInputHorizontalPadding}>
                 <InactiveArchivedHint
                     resumeCommandBlock={resumeCommandBlock}
-                    canResume={canResume}
+                    canResume={canResume && !switching}
                     resuming={resumingSession}
                     onResume={resumeSession}
                 />
@@ -1240,6 +1241,13 @@ export function SessionViewLoaded({
     const input = (
         <>
             {inactiveHint}
+            {session && !isRig && (
+                <CenteredInputWidth horizontalPadding={sessionInputHorizontalPadding}>
+                    {busy && <SubagentActivity session={session} messages={messages} />}
+                    <SessionLogin machine={machine} session={session} enabled={!busy && !resumingSession}
+                        switching={switching} setSwitching={setSwitching} />
+                </CenteredInputWidth>
+            )}
             {visibleAgentGoal && (
                 <AnimatedFade visible={showBottomDockDetails}>
                     <CenteredInputWidth horizontalPadding={sessionInputHorizontalPadding}>

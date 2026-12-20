@@ -1,9 +1,9 @@
-import type { Session } from './storageTypes';
+import type { CodexModels, Session } from './storageTypes';
 import type { Settings } from './settings';
 import type { MessageMeta } from './typesMessageMeta';
 import { resolveSessionState } from './sessionState';
 import { getAgentDefaultOverride, resolveAgentDefaultConfig, retirePermissionMode } from './agentDefaults';
-import { permissionModeSupportedByCli } from '@/components/modelModeOptions';
+import { getEffortLevelsForModel, permissionModeSupportedByCli, resolveCurrentOption } from '@/components/modelModeOptions';
 import type { PermissionModeKey } from '@/components/PermissionModeSelector';
 import {
     getRigComposerMode,
@@ -73,6 +73,7 @@ export class UnsupportedPermissionModeError extends Error {
 export function resolveMessageModeMeta(
     session: Pick<Session, 'permissionMode' | 'modelMode' | 'metadata' | 'effortLevel' | 'serviceTier'>,
     settings?: Pick<Settings, 'agentDefaultOverrides'>,
+    machineModels?: CodexModels,
 ): MessageModeMeta {
     if (isRigMetadataV1(session.metadata)) {
         // The local mirror is the composer (draft, then lastMode); the
@@ -131,13 +132,16 @@ export function resolveMessageModeMeta(
     // Agy maps its model + effort pair independently at the provider boundary.
     // In either case an omitted fallback could execute differently from the UI.
     if (flavor === 'codex' || flavor === 'agy') {
-        const defaults = resolveAgentDefaultConfig(settings?.agentDefaultOverrides, flavor, cliVersion);
+        const live = session.metadata?.codexModels?.length ? session.metadata.codexModels : machineModels;
+        const defaults = resolveAgentDefaultConfig(settings?.agentDefaultOverrides, flavor, cliVersion, live);
         meta.permissionMode = supported(retirePermissionMode(session.permissionMode ?? defaults.permissionMode));
 
         const modelMode = session.modelMode ?? defaults.modelMode;
         meta.model = modelMode === 'default' ? null : modelMode;
 
-        meta.effort = session.effortLevel ?? defaults.effortLevel;
+        const options = getEffortLevelsForModel(flavor, modelMode, session.metadata, machineModels);
+        meta.effort = resolveCurrentOption(options, [session.effortLevel, defaults.effortLevel])?.key
+            ?? options[0]?.key ?? session.effortLevel ?? defaults.effortLevel;
         return meta;
     }
 
@@ -149,7 +153,8 @@ export function resolveMessageModeMeta(
         meta.permissionMode = supported(agentOverrides.permissionMode);
     }
 
-    const modelMode = session.modelMode ?? agentOverrides.modelMode;
+    const modelMode = session.modelMode ?? agentOverrides.modelMode
+        ?? (flavor === 'claude' ? session.metadata?.currentModelCode : undefined);
     if (modelMode !== undefined) {
         meta.model = modelMode === 'default' ? null : modelMode;
     }

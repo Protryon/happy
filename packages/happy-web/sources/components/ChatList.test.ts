@@ -170,7 +170,7 @@ function agentMessage(id: string, createdAt: number): any {
 function completedTurnMessages(): any[] {
     return [
         agentMessage('agent-final', 5),
-        toolMessage('tool-latest', 4),
+        agentMessage('progress', 4),
         toolMessage('tool-earliest', 3),
         userMessage('user', 1),
     ];
@@ -736,6 +736,24 @@ describe('ChatList work-group folding', () => {
         expect(messageIds(renderer)).toEqual(['pending', 'streaming', 'tool']);
     });
 
+    it('keeps a live tool run open through paging, completion and a replacement answer', () => {
+        state.messages = [toolMessage('b', 3), toolMessage('a', 2)];
+        state.session = { id: 'session', metadata: null, thinking: true, agentState: {} };
+        const renderer = renderChat(undefined);
+        expect(messageIds(renderer)).toEqual([]);
+        act(() => renderer.root.findByType('AgentWorkGroupHeader').props.onToggle());
+        state.session = { ...state.session, thinking: false };
+        state.messages = [agentMessage('final', 5), ...state.messages, toolMessage('older', 1)];
+        renderChat(renderer);
+        expect(messageIds(renderer)).toEqual(['final', 'b', 'a', 'older']);
+        state.messages = [agentMessage('updated', 6), ...state.messages];
+        renderChat(renderer);
+        expect(messageIds(renderer)).toContain('b');
+        const run = renderer.root.findAllByType('AgentWorkGroupHeader').find((h: any) => h.props.group.type === 'tool-run');
+        act(() => run.props.onToggle());
+        expect(messageIds(renderer)).toEqual(['updated', 'final']);
+    });
+
     it('keeps a turn expanded when it finishes while the reader is watching', () => {
         state.messages = completedTurnMessages();
         state.session = { id: 'session', metadata: null, thinking: true, agentState: { requests: {} } };
@@ -752,7 +770,7 @@ describe('ChatList work-group folding', () => {
         expect(messageIds(renderer)).not.toContain('tool-earliest');
     });
 
-    it('keeps the live turn through an inactive foreground transition, but folds it in background', () => {
+    it('keeps the live turn through background transitions', () => {
         state.messages = completedTurnMessages();
         state.session = { id: 'session', metadata: null, thinking: true, agentState: { requests: {} } };
         const renderer = renderChat(undefined);
@@ -763,7 +781,7 @@ describe('ChatList work-group folding', () => {
         expect(messageIds(renderer)).toContain('tool-earliest');
 
         act(() => state.appStateListeners[0]('background'));
-        expect(messageIds(renderer)).not.toContain('tool-earliest');
+        expect(messageIds(renderer)).toContain('tool-earliest');
 
         act(() => state.appStateListeners[0]('active'));
         state.session = { ...state.session, thinking: true, metadata: { revision: 3 } };
@@ -776,7 +794,7 @@ describe('ChatList work-group folding', () => {
             state.appStateListeners[0]('background');
             state.appStateListeners[0]('active');
         });
-        expect(messageIds(renderer)).not.toContain('tool-earliest');
+        expect(messageIds(renderer)).toContain('tool-earliest');
     });
 
     it('keeps completed turns collapsed when first opened, while explicit expansion still works', () => {
@@ -857,7 +875,7 @@ describe('ChatList work-group folding', () => {
         expect(messageIds(renderer)).toContain('tool-old');
     });
 
-    it('clears watched expansion when navigating away or switching sessions', () => {
+    it('keeps watched expansion until switching sessions', () => {
         state.messages = completedTurnMessages();
         state.session = { id: 'session', metadata: null, thinking: true, agentState: { requests: {} } };
         const renderer = renderChat(undefined);
@@ -866,9 +884,9 @@ describe('ChatList work-group folding', () => {
         expect(messageIds(renderer)).toContain('tool-earliest');
 
         renderChat(renderer, false);
-        expect(messageIds(renderer)).not.toContain('tool-earliest');
+        expect(messageIds(renderer)).toContain('tool-earliest');
         renderChat(renderer, true);
-        expect(messageIds(renderer)).not.toContain('tool-earliest');
+        expect(messageIds(renderer)).toContain('tool-earliest');
 
         state.session = { ...state.session, thinking: true, metadata: { revision: 3 } };
         renderChat(renderer);

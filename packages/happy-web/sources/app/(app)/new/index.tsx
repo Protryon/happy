@@ -1,3 +1,5 @@
+import { DraftLogin } from '@/components/AgentLogin';
+import { spawnLogin } from '@/sync/agentAccounts';
 import React from 'react';
 import {
     View,
@@ -907,6 +909,7 @@ function NewSessionScreen() {
         [selectedRigMachine],
     );
     const rigCreation = selectedAgent === 'rig' ? selectedRigCreation : null;
+    const machineModels = selectedChoice?.happyMachine?.metadata?.codexModels;
     const happyCliVersion = selectedChoice?.happyMachine?.metadata?.happyCliVersion;
     const supportsWorktree = rigCreation?.supportsWorktrees
         ?? (selectedAgent === 'rig' ? false : getSupportsWorktree(selectedAgent));
@@ -1110,14 +1113,14 @@ function NewSessionScreen() {
             modelMode: rigCreation.defaultModelKey ?? '',
             effortLevel: rigCreation.defaultEffortForModel(rigCreation.defaultModelKey),
         }
-        : resolveAgentDefaultConfig(agentDefaultOverrides, selectedAgent, happyCliVersion), [agentDefaultOverrides, happyCliVersion, selectedAgent, rigCreation]);
+        : resolveAgentDefaultConfig(agentDefaultOverrides, selectedAgent, happyCliVersion, machineModels), [agentDefaultOverrides, happyCliVersion, selectedAgent, rigCreation, machineModels]);
     const modelModes = React.useMemo<ModelMode[]>(
         () => rigCreation?.models ?? includeConfiguredModel(
             selectedAgent,
-            getHardcodedModelModes(selectedAgent, t),
+            getHardcodedModelModes(selectedAgent, t, machineModels, happyCliVersion),
             effectiveAgentDefaults.modelMode,
         ),
-        [selectedAgent, effectiveAgentDefaults.modelMode, rigCreation],
+        [selectedAgent, effectiveAgentDefaults.modelMode, rigCreation, machineModels, happyCliVersion],
     );
 
     const currentModel = resolveSelectedOption(modelModes, modelIndex);
@@ -1126,12 +1129,12 @@ function NewSessionScreen() {
     const effortLevels = React.useMemo<EffortLevel[]>(
         () => rigCreation
             ? rigCreation.effortsForModel(currentModelKey).map((key) => ({ key, name: key }))
-            : getEffortLevelsForModel(selectedAgent, currentModelKey),
-        [selectedAgent, currentModelKey, rigCreation],
+            : getEffortLevelsForModel(selectedAgent, currentModelKey, undefined, machineModels),
+        [selectedAgent, currentModelKey, rigCreation, machineModels],
     );
     const effectiveEffortDefault = rigCreation?.defaultEffortForModel(currentModelKey)
         ?? effectiveAgentDefaults.effortLevel;
-    const showModel = modelModes.length > 1;
+    const showModel = modelModes.length > 1 || (selectedAgent === 'codex' && modelModes.length === 1);
     const showEffort = effortLevels.length > 0;
     const showPermission = permissionModes.length > 1;
 
@@ -1475,7 +1478,7 @@ function NewSessionScreen() {
         let ownsCreatedSession = true;
         const isCurrentTarget = () => {
             const current = useNewSessionDraft.getState();
-            return ownsCreatedSession && (['selectedMachineId', 'selectedPath', 'agentType', 'permissionMode', 'modelMode', 'effortLevel', 'sessionType', 'worktreeKey'] as const)
+            return ownsCreatedSession && (['selectedMachineId', 'selectedPath', 'agentType', 'login', 'permissionMode', 'modelMode', 'effortLevel', 'sessionType', 'worktreeKey'] as const)
                 .every(key => current[key] === draftState[key]);
         };
         const choice = findMachineChoice(collectMachineChoices(allMachines), selectedMachineId);
@@ -1560,6 +1563,7 @@ function NewSessionScreen() {
             const pathToUse = trimPathInput(selectedPath) || '~';
             const absolutePath = resolveAbsolutePath(pathToUse, machine.metadata?.homeDir);
             const permissionKey = currentPermission?.key ?? null;
+            const agentAccount = spawnLogin(machine, agentType, draftState.login);
             // Same key for every retry of this request (directory approval,
             // pending polling, or the user pressing Start again) so Rig dedupes
             // instead of spawning a second session. Built from what the user
@@ -1568,6 +1572,7 @@ function NewSessionScreen() {
             const clientRequestId = resolveSpawnRequestId(buildSpawnRequestSignature({
                 machineId: machine.id,
                 agent: agentType,
+                agentAccount,
                 // Catalog projects all share the same empty path, so the project is what tells two
                 // of them apart; without it, starting in one would be deduped into the other.
                 place: draftProjectId ? projectPlaceKey(draftProjectId) : pathToUse,
@@ -1616,6 +1621,7 @@ function NewSessionScreen() {
                     directory: spawnDirectory,
                     approvedNewDirectoryCreation,
                     agent: agentType,
+                    agentAccount,
                     // For codex, 'default' is a concrete ask-first mode (the codex
                     // launch default is yolo) — it must be forwarded. For other
                     // agents 'default' is the ambient no-override value.
@@ -2062,6 +2068,7 @@ function NewSessionScreen() {
                                     {renderActivePickerPopover('model')}
                                     {renderActivePickerPopover('effort')}
 
+                                    <DraftLogin machine={selectedChoice?.happyMachine} agent={selectedAgent} />
                                     {showPermission && (
                                         <BubblePressable
                                             scaleFeedback={false}

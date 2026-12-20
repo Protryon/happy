@@ -13,7 +13,8 @@ import {
     type PendingAgentCommunication,
 } from "./agentCommunications";
 import { createReducer, reducer, ReducerState, registerUserMessageServerIds } from "./reducer/reducer";
-import { Message, messageSortKey } from "./typesMessage";
+import { Message, newestFirst } from "./typesMessage";
+import { mergeMessages } from "./mergeMessages";
 import { NormalizedMessage } from "./typesRaw";
 import { isMachineOnline } from '@/utils/machineUtils';
 import { getSessionName, getSessionSubtitle, getSessionAvatarId } from '@/utils/sessionUtils';
@@ -758,17 +759,8 @@ export const storage = create<StorageState>()((set, get) => {
                     // reference, so leaving the entry untouched still carries
                     // the new agentState forward.
                     if (processedMessages.length > 0) {
-                        const mergedMessagesMap = { ...existingSessionMessages.messagesMap };
-                        processedMessages.forEach(message => {
-                            mergedMessagesMap[message.id] = message;
-                        });
-
-                        const messagesArray = Object.values(mergedMessagesMap)
-                            .sort((a, b) => messageSortKey(b) - messageSortKey(a));
-
                         updatedSessionMessages[session.id] = {
-                            messages: messagesArray,
-                            messagesMap: mergedMessagesMap,
+                            ...mergeMessages(existingSessionMessages, processedMessages),
                             reducerState: existingSessionMessages.reducerState, // The reducer modifies state in-place, so this has the updates
                             isLoaded: existingSessionMessages.isLoaded,
                             hasMoreOlder: existingSessionMessages.hasMoreOlder,
@@ -912,16 +904,6 @@ export const storage = create<StorageState>()((set, get) => {
                     hasReadyEvent = true;
                 }
 
-                // Merge messages
-                const mergedMessagesMap = { ...existingSession.messagesMap };
-                processedMessages.forEach(message => {
-                    mergedMessagesMap[message.id] = message;
-                });
-
-                // Convert to array and sort by createdAt
-                const messagesArray = Object.values(mergedMessagesMap)
-                    .sort((a, b) => messageSortKey(b) - messageSortKey(a));
-
                 // Update session with todos and latestUsage
                 // IMPORTANT: We extract latestUsage from the mutable reducerState and copy it to the Session object
                 // This ensures latestUsage is available immediately on load, even before messages are fully loaded
@@ -951,8 +933,7 @@ export const storage = create<StorageState>()((set, get) => {
                         ...state.sessionMessages,
                         [sessionId]: {
                             ...existingSession,
-                            messages: messagesArray,
-                            messagesMap: mergedMessagesMap,
+                            ...mergeMessages(existingSession, processedMessages),
                             reducerState: existingSession.reducerState, // Explicitly include the mutated reducer state
                             isLoaded: true
                         }
@@ -980,20 +961,13 @@ export const storage = create<StorageState>()((set, get) => {
             if (settled.length === 0 && state.sessionMessages[sessionId]) {
                 return state;
             }
-            const mergedMessagesMap = { ...existingSession.messagesMap };
-            for (const message of settled) {
-                mergedMessagesMap[message.id] = message;
-            }
-            const messagesArray = Object.values(mergedMessagesMap)
-                .sort((a, b) => messageSortKey(b) - messageSortKey(a));
             return {
                 ...state,
                 sessionMessages: {
                     ...state.sessionMessages,
                     [sessionId]: {
                         ...existingSession,
-                        messages: messagesArray,
-                        messagesMap: mergedMessagesMap,
+                        ...mergeMessages(existingSession, settled),
                         reducerState: existingSession.reducerState,
                     }
                 }
@@ -1025,7 +999,7 @@ export const storage = create<StorageState>()((set, get) => {
                     });
 
                     messages = Object.values(messagesMap)
-                        .sort((a, b) => messageSortKey(b) - messageSortKey(a));
+                        .sort(newestFirst);
                 }
 
                 // Extract latestUsage from reducerState if available and update session

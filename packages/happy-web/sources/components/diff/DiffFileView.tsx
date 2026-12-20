@@ -39,6 +39,8 @@ const PRE_WRAP = Platform.OS === 'web' ? ({ whiteSpace: 'pre-wrap' } as any) : n
 
 export interface DiffFileViewProps {
     file: DiffFile;
+    /** A new file is a listing. Callers can supply the change kind when a patch has no header. */
+    newFile?: boolean;
     /** Body font size. Defaults to a phone-friendly 12. */
     fontSize?: number;
     showLineNumbers?: boolean;
@@ -71,13 +73,14 @@ export interface DiffFileViewProps {
 
 export const DiffFileView = React.memo(function DiffFileView({
     file,
+    newFile = file.kind === 'added',
     fontSize = DEFAULT_DIFF_FONT_SIZE,
     showLineNumbers = true,
     wrap = false,
     split = false,
     showHunkHeaders = true,
     collapseAfter = 400,
-    selectable = false,
+    selectable = Platform.OS === 'web',
     paddingVertical = 0,
     onLineLongPress,
     onExpandContext,
@@ -88,8 +91,8 @@ export const DiffFileView = React.memo(function DiffFileView({
     const [viewportWidth, setViewportWidth] = React.useState(0);
 
     const { rows: selectedRows, hiddenCount: hiddenRowCount } = React.useMemo(
-        () => selectVisibleRows(file.rows, { showHunkHeaders, expanded, collapseAfter }),
-        [file.rows, showHunkHeaders, expanded, collapseAfter],
+        () => selectVisibleRows(file.rows, { showHunkHeaders: showHunkHeaders && !newFile, expanded, collapseAfter }),
+        [file.rows, showHunkHeaders, newFile, expanded, collapseAfter],
     );
 
     const syntaxPriority = React.useContext(DiffSyntaxPriority);
@@ -98,14 +101,19 @@ export const DiffFileView = React.memo(function DiffFileView({
     const expansion = useSyntaxExpansion(file, syntaxEnabled && syntaxPriority > 0, revealExpanded);
     const prepared = usePreparedSyntax(file, selectedRows, syntaxEnabled ? syntaxPriority : 0);
     // Syntax changes decoration only; never restart mounting or lose height.
-    const rows = useProgressiveRows(prepared.rows, 120, 200, selectedRows);
+    const mounted = useProgressiveRows(prepared.rows, 120, 200, selectedRows);
+    // Preserve the source rows used by the syntax worker and the header's
+    // addition count. Only the painted rows lose their plus signs and tint.
+    const rows = React.useMemo<DiffRow[]>(() => newFile
+        ? mounted.map(row => row.kind === 'line' && row.type === 'add' ? { ...row, type: 'ctx' } : row)
+        : mounted, [mounted, newFile]);
 
     const gutterWidth = metrics.gutterWidth(file.maxLineNo, showLineNumbers);
     const onLayout = React.useCallback((e: LayoutChangeEvent) => {
         setViewportWidth(e.nativeEvent.layout.width);
     }, []);
 
-    const body = split ? (
+    const body = split && !newFile ? (
         <SplitBody
             rows={rows}
             palette={palette}

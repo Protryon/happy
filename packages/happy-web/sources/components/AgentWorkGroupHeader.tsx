@@ -2,7 +2,9 @@ import * as React from 'react';
 import { Text, Pressable, View } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { Ionicons } from '@expo/vector-icons';
-import { AgentWorkGroupItem, formatWorkDuration } from '@/hooks/useGroupedMessages';
+import type { Group } from './chatGroups';
+import { getToolActivityLabel } from '@/utils/toolDisplay';
+import { formatWorkDuration } from '@/hooks/useGroupedMessages';
 import { layout } from './layout';
 import { t } from '@/text';
 
@@ -23,7 +25,7 @@ import { t } from '@/text';
  * started.
  */
 export const AgentWorkGroupHeader = React.memo((props: {
-    group: AgentWorkGroupItem;
+    group: Group;
     expanded: boolean;
     onToggle: () => void;
     /**
@@ -33,16 +35,19 @@ export const AgentWorkGroupHeader = React.memo((props: {
     placement?: 'leading' | 'trailing';
 }) => {
     const { theme } = useUnistyles();
-    const durationMs = (props.group.completedAt ?? props.group.startedAt) - props.group.startedAt;
+    const { group } = props;
     const trailing = props.placement === 'trailing';
-    const label = trailing
-        ? t('toolGroup.hide')
-        : t('toolGroup.workedFor', { duration: formatWorkDuration(durationMs) });
+    const label = trailing ? t('toolGroup.hide')
+        : group.type === 'tool-run'
+            ? `${t('portal.toolCalls', { count: group.messages.length })} · ${getToolActivityLabel(group.messages[group.messages.length - 1].tool)}`
+            : t('toolGroup.workedFor', { duration: formatWorkDuration((group.completedAt ?? group.startedAt) - group.startedAt) });
 
     return (
         <View style={styles.outerContainer}>
             <View style={styles.innerContainer}>
                 <Pressable
+                    accessibilityRole="button"
+                    accessibilityState={{ expanded: props.expanded }}
                     onPress={props.onToggle}
                     style={({ pressed }) => [
                         styles.header,

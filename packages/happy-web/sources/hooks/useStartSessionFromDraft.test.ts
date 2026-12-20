@@ -514,6 +514,23 @@ describe('useStartSessionFromDraft', () => {
             }));
         });
 
+        it.each(['work', null])('uses a sibling tab’s own login (%s) even with a different draft', async id => {
+            mocks.machines = pairedMachines();
+            mocks.machines[0].metadata.agentAccounts = { codex: [
+                { id: 'default', label: 'Personal' }, { id: 'work', label: 'Work' }, { id: 'draft', label: 'Draft' },
+            ] };
+            const target = { machineId: 'machine-cli', agent: 'codex' };
+            mocks.draft = createDraft({ selectedMachineId: target.machineId, agentType: target.agent, login: { ...target, id: 'draft' } });
+            const { startSession } = useStartSessionFromDraft();
+            await expect(startSession({
+                selectedMachineId: target.machineId, agentType: 'codex', input: '',
+                login: id ? { ...target, id } : null,
+            })).resolves.toBe(true);
+            expect(mocks.machineSpawnNewSession).toHaveBeenCalledWith(expect.objectContaining({
+                machineId: target.machineId, agent: target.agent, agentAccount: id ?? undefined,
+            }));
+        });
+
         it('keeps the harness of the chat a new chat is made like', async () => {
             mocks.machines = pairedMachines();
             mocks.draft = createDraft({ selectedMachineId: 'machine-cli', agentType: 'rig' });

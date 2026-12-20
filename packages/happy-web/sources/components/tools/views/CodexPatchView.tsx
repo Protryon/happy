@@ -114,6 +114,7 @@ const CodexPatchFileContent = React.memo(function CodexPatchFileContent(props: {
     const rawMovePath = getPatchMovePath(change);
     const movePath = rawMovePath ? resolvePath(rawMovePath, metadata) : null;
     const fileName = file.split('/').pop() ?? file;
+    const newFile = !movePath && getPatchKindType(change) === 'add';
     const displayPatch = diffInput?.kind === 'patch'
         ? materializeUnifiedDiffPatch(diffInput.patch, file, getPatchKindType(change))
         : null;
@@ -127,9 +128,10 @@ const CodexPatchFileContent = React.memo(function CodexPatchFileContent(props: {
         <View style={styles.fullViewFile}>
             <PatchFileHeader path={filePath} change={change} movePath={movePath} stats={stats} />
             {displayPatch ? (
-                <ToolDiffView patch={displayPatch} fileName={fileName} />
+                <ToolDiffView patch={displayPatch} fileName={fileName} newFile={newFile} />
             ) : diffInput?.kind === 'pair' && (diffInput.oldText.length > 0 || diffInput.newText.length > 0) ? (
                 <ToolDiffView
+                    newFile={newFile}
                     oldText={diffInput.oldText}
                     newText={diffInput.newText}
                     fileName={fileName}
@@ -165,6 +167,7 @@ const CodexPatchFileView = React.memo(function CodexPatchFileView(props: {
     const rawMovePath = getPatchMovePath(change);
     const movePath = rawMovePath ? resolvePath(rawMovePath, metadata) : null;
     const fileName = file.split('/').pop() ?? file;
+    const newFile = !movePath && getPatchKindType(change) === 'add';
     const displayPatch = diffInput?.kind === 'patch'
         ? materializeUnifiedDiffPatch(diffInput.patch, file, getPatchKindType(change))
         : null;
@@ -195,9 +198,10 @@ const CodexPatchFileView = React.memo(function CodexPatchFileView(props: {
                         />
                     </Pressable>
                     {displayPatch ? (
-                        <ToolDiffView patch={displayPatch} fileName={fileName} />
+                        <ToolDiffView patch={displayPatch} fileName={fileName} newFile={newFile} />
                     ) : diffInput?.kind === 'pair' && (diffInput.oldText.length > 0 || diffInput.newText.length > 0) ? (
                         <ToolDiffView
+                            newFile={newFile}
                             oldText={diffInput.oldText}
                             newText={diffInput.newText}
                             fileName={fileName}

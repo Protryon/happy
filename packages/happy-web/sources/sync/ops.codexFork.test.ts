@@ -25,6 +25,24 @@ describe('codex fork ops', () => {
         refreshSessions.mockReset();
     });
 
+    it.each(['claude', 'codex'] as const)('preserves the %s login for copies and side chats', async kind => {
+        const { forkAndSpawn, spawnSideChat } = await import('./ops');
+        const { getSessionForkSource } = await import('@/utils/sessionFork');
+        const source = getSessionForkSource({ id: 'source', metadata: {
+            machineId: 'machine-1', path: '/tmp/project', flavor: kind,
+            agentAccountId: 'work', claudeSessionId: 'session', codexThreadId: 'thread',
+        } } as any)!;
+        machineRPC.mockResolvedValue({ type: 'success', sessionId: 'child', newClaudeSessionId: 'new-session', newCodexThreadId: 'new-thread' });
+        await forkAndSpawn(source, { cutAfterUuid: 'cut', cutAfterItemId: 'cut' });
+        await spawnSideChat(source);
+        expect(machineRPC.mock.calls.map(([, method]) => method)).toEqual([
+            kind === 'codex' ? 'codex-duplicate-thread' : 'claude-duplicate-session', 'spawn-happy-session',
+            kind === 'codex' ? 'codex-fork-thread' : 'claude-fork-session', 'spawn-happy-session',
+        ]);
+        for (const [, , params] of machineRPC.mock.calls) expect(params.agentAccount).toBe('work');
+        expect(machineRPC.mock.calls[3][2]).toMatchObject({ isSideChat: true, parentSessionId: 'source' });
+    });
+
     it('passes new-session mode defaults through spawn RPC', async () => {
         machineRPC.mockResolvedValue({ type: 'success', sessionId: 'happy-new' });
 
