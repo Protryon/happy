@@ -37,6 +37,17 @@ This document describes how to deploy the Happy backend (`packages/happy-server-
 - Debug logging: `DANGEROUSLY_LOG_TO_SERVER_FOR_AI_AUTO_DEBUGGING` (enables file logging + dev log endpoint).
 
 ## Docker image
+
+### Web portal
+
+The [web-image workflow](../.github/workflows/web-image.yml) builds and tests
+`Dockerfile.web` separately from the relay. Successful builds on `main` publish
+`ghcr.io/<owner>/happy-web:sha-<short>` and `:latest`. The portal listens on
+port `8080`. Set `HAPPY_SERVER_URL` to the relay origin reachable by the
+browser. See [hosting the portal](../packages/happy-web/README.md#host-with-docker).
+
+### Server
+
 `Dockerfile.server` builds the Rust server (`packages/happy-server-rs`). The
 `server-image` workflow builds it on every push to `main` that touches the server
 and publishes `ghcr.io/<owner>/happy-server:sha-<short>` (and `latest`).
