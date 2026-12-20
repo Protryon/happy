@@ -2462,9 +2462,6 @@ final class LegacyChatViewController: UIViewController, ChatListViewDelegate, Ch
 
     @objc private func didEnterBackground() {
         inForeground = false
-        // Coming back to an idle session should not land on a wall of
-        // expanded tool calls.
-        windowRequests.backgrounds += 1
         scheduleMeasure()
     }
 

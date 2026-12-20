@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
@@ -207,8 +208,7 @@ fun olderStatus(blocked: OlderBlock?, hasMoreOlder: Boolean, isLoadingOlder: Boo
  * turn's work folds under one "Worked …" header above its answer (the
  * current turn only once [currentTurnComplete]); tapping it lays the work
  * out flat under it with a "Hide" header where the tap was. Turns watched
- * live stay open when they finish; going to the background folds what
- * has finished. Invisible rows are dropped either way.
+ * live and manual choices stay open across updates until the chat closes. Invisible rows are dropped either way.
  *
  * Tool runs (fork-only, also with [groupToolCalls] on, for every flavor):
  * two or more consecutive tool calls fold into one [ToolRunHeader] ("12 tool calls" and the latest call), growing
@@ -232,6 +232,7 @@ fun ChatList(
     scrollButtonInset: Dp? = null,
     onNewestVisibleChange: ((Boolean) -> Unit)? = null,
     sessionId: String = "",
+    expansionState: MutableState<WorkGroupExpansion> = remember(sessionId) { mutableStateOf(WorkGroupExpansion(sessionId)) },
     groupToolCalls: Boolean = false,
     currentTurnComplete: Boolean = true,
     foreground: Boolean = true,
@@ -288,17 +289,13 @@ fun ChatList(
     val displayItems = remember(rows, groupToolCalls, currentTurnComplete, display) {
         display?.itemsFor(rows, groupToolCalls, currentTurnComplete) ?: groupChatRowsForDisplay(rows, groupToolCalls, currentTurnComplete)
     }
-    var expansion by remember { mutableStateOf(WorkGroupExpansion()) }
+    var expansion by expansionState
     // ChatList.tsx's render-time bookkeeping: the same value back when nothing changed.
     val observed = expansion.observed(sessionId, foreground, rows, currentTurnComplete)
     SideEffect { if (observed !== expansion) expansion = observed }
-    val latestItems by rememberUpdatedState(displayItems)
-    LaunchedEffect(foreground) { if (!foreground) expansion = expansion.backgrounded(latestItems) }
-    // With the same setting, runs of tool calls fold too, the running turn's included (fork-only); open ones are the reader's, per session.
-    var openRuns by remember(sessionId) { mutableStateOf(emptySet<String>()) }
-    val listItems = remember(displayItems, observed, openRuns, groupToolCalls) {
+    val listItems = remember(displayItems, observed, groupToolCalls) {
         val items = chatListItems(displayItems, observed::isExpanded)
-        if (groupToolCalls) collapseToolRuns(items) { it.id in openRuns } else items
+        if (groupToolCalls) collapseToolRuns(items, observed::isExpanded) else items
     }
     val blocked = pager.blocked
     LaunchedEffect(nearOldest, hasMoreOlder, isLoadingOlder, blocked, rows) {
@@ -347,8 +344,8 @@ fun ChatList(
                     )
                     is ChatListItem.ToolRunHeader -> ToolRunHeader(
                         run = item.run,
-                        expanded = item.run.id in openRuns,
-                        onToggle = { openRuns = if (item.run.id in openRuns) openRuns - item.run.id else openRuns + item.run.id },
+                        expanded = observed.isExpanded(item.run),
+                        onToggle = { expansion = expansion.toggled(item.run) },
                         placement = item.placement,
                     )
                 }

@@ -293,7 +293,7 @@ enum ChatRows {
             if case .message(.agentText(let message)) = item { copied = message.id == view.copiedMessageId }
             var expanded = false
             if case .workHeader(let group, _) = item {
-                expanded = groups.isExpanded(group, inForeground: view.inForeground)
+                expanded = groups.isExpanded(group)
             }
             var busy: PermissionButton.Kind?
             var question: ChatQuestionState?

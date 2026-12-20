@@ -14,7 +14,7 @@ import org.junit.Test
  * attachments are never folded, the setting off passes rows through; an
  * open group lists "Hide", its rows, then its header; watched turns stay
  * open, pending permissions open themselves, closing by hand wins, a new
- * session or the background starts afresh.
+ * session starts afresh.
  */
 class WorkGroupsTest {
     private fun user(id: String, at: Long, pending: Boolean = false) =
@@ -118,15 +118,35 @@ class WorkGroupsTest {
         assertFalse(expansion.toggled(group).isExpanded(group))
     }
 
-    @Test fun anotherSessionOrTheBackgroundStartsAfresh() {
+    @Test fun onlyAnotherSessionStartsAfresh() {
         val items = groupChatRowsForDisplay(history, true, true)
         val older = (items[4] as ChatDisplayItem.WorkGroup).group
         val opened = WorkGroupExpansion().observed("s1", true, history, true).toggled(older)
         assertFalse("a new session forgets the toggles", opened.observed("s2", true, history, true).isExpanded(older))
-        val backgrounded = opened.observed("s1", true, listOf(tool("x", 70)) + history, currentTurnComplete = false).backgrounded(items)
-        assertFalse(backgrounded.isExpanded(older))
-        assertTrue(backgrounded.watched.isEmpty())
-        assertTrue("nothing is watched in the background", opened.observed("s1", false, history, false).watched.isEmpty())
+        val backgrounded = opened.observed("s1", true, history, false).observed("s1", false, emptyList(), true)
+        assertTrue(backgrounded.isExpanded(older))
+        assertEquals(setOf("u2"), backgrounded.watched)
+        assertTrue("nothing new watched in background", opened.observed("s1", false, history, false).watched.isEmpty())
+    }
+
+    @Test fun openingARunSurvivesPagingAndFoldingItIntoANewAnswer() {
+        val tools = history.subList(1, 3).filterIsInstance<ChatRow.Tool>().reversed()
+        val run = ToolRun("toolrun-t2", tools)
+        val opened = WorkGroupExpansion("s").toggled(run)
+        val paged = listOf(text("final", 80), text("a2", 60)) + tools.reversed() + tool("earlier", 35)
+        val display = groupChatRowsForDisplay(paged, true, true)
+        val group = (display[1] as ChatDisplayItem.WorkGroup).group
+        val items = collapseToolRuns(chatListItems(display, opened::isExpanded), opened::isExpanded)
+        assertTrue(items.any { it.key == "t3" })
+        val larger = items.filterIsInstance<ChatListItem.ToolRunHeader>().first().run
+        val foldedTools = opened.toggled(larger)
+        assertFalse(foldedTools.isExpanded(run))
+        assertTrue("Hide on a run leaves its parent open", foldedTools.isExpanded(group))
+        val closed = opened.toggled(group)
+        val changed = (groupChatRowsForDisplay(history, true, true)[1] as ChatDisplayItem.WorkGroup).group
+        assertFalse(closed.isExpanded(changed))
+        assertTrue(closed.toggled(changed).isExpanded(group))
+        assertFalse(opened.observed("other", true, history, true).isExpanded(run))
     }
 
     @Test fun durationsReadLikeHappyApp() {

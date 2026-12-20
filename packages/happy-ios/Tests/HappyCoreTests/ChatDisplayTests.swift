@@ -203,25 +203,63 @@ final class ChatDisplayTests: XCTestCase {
             return XCTFail("expected groups")
         }
         var state = ChatWorkGroupState()
-        XCTAssertTrue(state.isExpanded(pendingGroup, inForeground: true), "a pending permission opens its group")
-        XCTAssertFalse(state.isExpanded(doneGroup, inForeground: true))
+        XCTAssertTrue(state.isExpanded(pendingGroup), "a pending permission opens its group")
+        XCTAssertFalse(state.isExpanded(doneGroup))
 
         // Watching u2's turn run keeps its work open once it finishes.
         XCTAssertTrue(state.watch(messages, currentTurnComplete: false, inForeground: true))
         XCTAssertEqual(state.watchedTurns, ["u2"])
         XCTAssertFalse(state.watch(messages, currentTurnComplete: true, inForeground: true))
-        XCTAssertTrue(state.isExpanded(doneGroup, inForeground: true))
-        XCTAssertFalse(state.isExpanded(doneGroup, inForeground: false))
+        XCTAssertTrue(state.isExpanded(doneGroup))
+        XCTAssertFalse(state.watch([], currentTurnComplete: true, inForeground: false))
+        XCTAssertTrue(state.isExpanded(doneGroup))
 
-        state.toggle(doneGroup, inForeground: true)
-        XCTAssertFalse(state.isExpanded(doneGroup, inForeground: true), "closing beats watching")
-        state.toggle(pendingGroup, inForeground: true)
-        XCTAssertFalse(state.isExpanded(pendingGroup, inForeground: true), "closing beats a pending permission")
-        state.toggle(pendingGroup, inForeground: true)
-        XCTAssertTrue(state.isExpanded(pendingGroup, inForeground: true))
+        state.toggle(doneGroup)
+        XCTAssertFalse(state.isExpanded(doneGroup), "closing beats watching")
+        state.toggle(pendingGroup)
+        XCTAssertFalse(state.isExpanded(pendingGroup), "closing beats a pending permission")
+        state.toggle(pendingGroup)
+        XCTAssertTrue(state.isExpanded(pendingGroup))
 
-        state.enterBackground(items)
-        XCTAssertEqual(state, ChatWorkGroupState())
+        XCTAssertFalse(state.watch(messages, currentTurnComplete: false, inForeground: false))
+        XCTAssertTrue(state.isExpanded(pendingGroup))
+        XCTAssertFalse(state.isExpanded(doneGroup))
+    }
+
+    func testReadingSurvivesNewAnswerAndBackgroundUntilLeavingChat() {
+        let start = [user("u"), call("read", "Read", 10), agent("first", 20)]
+        let updated = start + [call("test", "Bash", 30), agent("second", 40)]
+        var requests = ChatWindowRequests()
+        func render(_ messages: [ChatMessage], after state: ChatWindowState, foreground: Bool = true) -> ChatWindowItems {
+            ChatWindowing.items(messages, state: state, requests: requests, groupToolCalls: true,
+                                currentTurnComplete: true, inForeground: foreground)
+        }
+        requests.toggles.append("work-first")
+        let opened = render(start, after: ChatWindowState())
+        XCTAssertTrue(opened.items.contains { $0.id == "read" })
+        let background = render(updated, after: opened.state, foreground: false)
+        XCTAssertTrue(background.items.contains { $0.id == "read" })
+        let returned = render(updated, after: background.state)
+        XCTAssertEqual(returned.items.map(\.id), ["second", "work-second:collapse", "test", "first", "read", "work-second", "u"])
+        requests.toggles.append("work-second")
+        let hidden = render(updated, after: returned.state)
+        XCTAssertFalse(hidden.items.contains { $0.id == "read" })
+        requests = ChatWindowRequests()
+        let reopened = render(updated, after: ChatWindowState())
+        XCTAssertFalse(reopened.items.contains { $0.id == "read" })
+    }
+
+    func testLiveTurnOlderThanTheWindowRemainsOpenWhenItsPromptLoads() {
+        let answer = agent("answer", 20)
+        let work = call("read", "Read", 10)
+        var state = ChatWorkGroupState()
+        XCTAssertFalse(state.watch([work], currentTurnComplete: false, inForeground: false))
+        XCTAssertTrue(state.watch([work], currentTurnComplete: false, inForeground: true))
+        let items = ChatDisplay.group([answer, work, user("u")], enabled: true)
+        guard case .workGroup(let group) = items[1] else { return XCTFail("expected group") }
+        XCTAssertTrue(state.isExpanded(group))
+        state.toggle(group)
+        XCTAssertFalse(state.isExpanded(group))
     }
 }
 

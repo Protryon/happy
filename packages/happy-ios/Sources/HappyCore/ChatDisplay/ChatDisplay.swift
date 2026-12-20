@@ -239,63 +239,44 @@ public enum ChatDisplay {
     }
 }
 
-/// Which work groups are open: the ones the reader opened, the ones they
-/// closed on purpose, and the turns they watched run. A watched turn stays
-/// open when it finishes; completed history first seen on open stays folded.
+/// Expansion belongs to one open chat. Work headers take their IDs from
+/// the latest answer, which can change when another answer streams in.
+/// Remember the IDs of the work the reader saw, without retaining its text.
 public struct ChatWorkGroupState: Equatable, Sendable {
-    public private(set) var expanded: Set<String> = []
-    /// Suppresses the automatic opening below.
-    public private(set) var closed: Set<String> = []
-    /// Prompts whose turn was seen in progress.
+    private var expanded: Set<String> = []
+    private var closed: Set<String> = []
+    /// A prompt, or a work message if the prompt is outside the window.
     public private(set) var watchedTurns: Set<String> = []
 
     public init() {}
 
-    public func isExpanded(_ group: ChatWorkGroup, inForeground: Bool) -> Bool {
-        if expanded.contains(group.id) { return true }
-        if closed.contains(group.id) { return false }
-        if let prompt = group.turnUserMessageId, inForeground, watchedTurns.contains(prompt) { return true }
-        return group.hasPendingPermission || group.hasRunning
+    public func isExpanded(_ group: ChatWorkGroup) -> Bool {
+        if !expanded.isEmpty, group.messages.contains(where: { expanded.contains($0.id) }) { return true }
+        if !closed.isEmpty, group.messages.contains(where: { closed.contains($0.id) }) { return false }
+        if group.hasPendingPermission || group.hasRunning { return true }
+        if let prompt = group.turnUserMessageId, watchedTurns.contains(prompt) { return true }
+        return !watchedTurns.isEmpty && group.messages.contains(where: { watchedTurns.contains($0.id) })
     }
 
-    public mutating func toggle(_ group: ChatWorkGroup, inForeground: Bool) {
-        if isExpanded(group, inForeground: inForeground) {
-            expanded.remove(group.id)
-            closed.insert(group.id)
+    public mutating func toggle(_ group: ChatWorkGroup) {
+        let ids = group.messages.lazy.map(\.id)
+        if isExpanded(group) {
+            expanded.subtract(ids)
+            closed.formUnion(ids)
         } else {
-            expanded.insert(group.id)
-            closed.remove(group.id)
+            expanded.formUnion(ids)
+            closed.subtract(ids)
         }
     }
 
-    /// Records the turn in progress and forgets prompts no longer rendered.
-    /// `messages` is the rendered window, newest first. Returns whether
-    /// anything changed.
+    /// Only start watching live foreground work. Backgrounding, loading
+    /// older messages and briefly empty snapshots preserve previous choices.
     @discardableResult
     public mutating func watch(_ messages: [ChatMessage], currentTurnComplete: Bool, inForeground: Bool) -> Bool {
-        var next = Set<String>()
-        if inForeground {
-            let shown = Set(messages.lazy.filter(\.isUserText).map(\.id))
-            next = watchedTurns.intersection(shown)
-            if !currentTurnComplete, let current = messages.first(where: \.isSettledUserText) {
-                next.insert(current.id)
-            }
-        }
-        guard next != watchedTurns else { return false }
-        watchedTurns = next
-        return true
-    }
-
-    /// Going to the background folds everything that has finished, so coming
-    /// back to an idle session does not land on a wall of tool calls.
-    public mutating func enterBackground(_ items: [ChatDisplayItem]) {
-        watchedTurns = []
-        var running = Set<String>()
-        for case .workGroup(let group) in items where group.hasRunning && expanded.contains(group.id) {
-            running.insert(group.id)
-        }
-        expanded = running
-        closed = []
+        guard inForeground, !currentTurnComplete,
+              let anchor = messages.first(where: \.isSettledUserText) ?? messages.last(where: { !$0.isUserText })
+        else { return false }
+        return watchedTurns.insert(anchor.id).inserted
     }
 }
 

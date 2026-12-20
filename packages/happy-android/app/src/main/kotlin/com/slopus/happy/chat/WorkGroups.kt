@@ -197,57 +197,48 @@ fun chatListItems(items: List<ChatDisplayItem>, expanded: (AgentWorkGroup) -> Bo
 fun isCurrentTurnComplete(thinking: Boolean, agentState: AgentState?): Boolean = !thinking && agentState?.requests.isNullOrEmpty()
 
 /**
- * ChatList.tsx's group expansion: groups the reader opened or closed, and
- * the turns they watched while those ran (a turn seen live keeps its work
- * open when it finishes; history seen on open stays folded). A watched
- * turn, and a group with a pending permission or running work, open
- * themselves unless closed by hand. Immutable: each change is a new value.
+ * Choices belong to this open chat. A streaming answer replaces the work
+ * header, and paging or resolving a permission can change either end of a
+ * run. Match the actual rows the reader opened across those regroupings.
+ * Keep only IDs, never the messages or their tool output.
  */
 @Immutable
 data class WorkGroupExpansion(
     val sessionId: String? = null,
-    val expanded: Set<String> = emptySet(),
-    val closed: Set<String> = emptySet(),
+    private val expanded: Set<String> = emptySet(),
+    private val closed: Set<String> = emptySet(),
+    private val openTools: Set<String> = emptySet(),
     val watched: Set<String> = emptySet(),
-    val foreground: Boolean = true,
 ) {
-    private fun watches(group: AgentWorkGroup) = group.turnUserMessageId != null && foreground && group.turnUserMessageId in watched
+    fun isExpanded(group: AgentWorkGroup): Boolean {
+        if (group.rows.any { it.key in expanded }) return true
+        if (group.rows.any { it.key in closed }) return false
+        return group.hasPendingPermission || group.hasRunning || group.turnUserMessageId in watched ||
+            group.rows.any { it.key in watched }
+    }
 
-    fun isExpanded(group: AgentWorkGroup): Boolean =
-        group.id in expanded ||
-            (watches(group) && group.id !in closed) ||
-            ((group.hasPendingPermission || group.hasRunning) && group.id !in closed)
-
-    /** handleToggleGroup: open what is folded, fold what is open (however it came to be open). */
     fun toggled(group: AgentWorkGroup): WorkGroupExpansion {
-        val wasExpanded = group.id in expanded || ((watches(group) || group.hasPendingPermission || group.hasRunning) && group.id !in closed)
-        return if (wasExpanded) copy(expanded = expanded - group.id, closed = closed + group.id)
-        else copy(expanded = expanded + group.id, closed = closed - group.id)
+        val keys = group.rows.mapTo(HashSet()) { it.key }
+        return if (isExpanded(group)) copy(expanded = expanded - keys, closed = closed + keys)
+        else copy(expanded = expanded + keys, closed = closed - keys)
     }
 
-    /**
-     * The render-time bookkeeping, for [rows] of [sessionId] newest first:
-     * another session starts afresh; in the foreground the watched turns
-     * still on screen are kept, and the running turn's prompt is added
-     * while [currentTurnComplete] is false. In the background nothing is
-     * watched.
-     */
+    fun isExpanded(run: ToolRun): Boolean = run.rows.any { it.key in openTools }
+
+    fun toggled(run: ToolRun): WorkGroupExpansion {
+        val keys = run.rows.mapTo(HashSet()) { it.key }
+        return if (isExpanded(run)) copy(openTools = openTools - keys)
+        else copy(openTools = openTools + keys, expanded = expanded + keys, closed = closed - keys)
+    }
+
+    /** Watch only live foreground turns. A long turn can outgrow the page containing its prompt. */
     fun observed(sessionId: String, foreground: Boolean, rows: List<ChatRow>, currentTurnComplete: Boolean): WorkGroupExpansion {
-        val base = if (sessionId != this.sessionId) WorkGroupExpansion(sessionId = sessionId) else this
-        val next = HashSet<String>()
-        if (foreground) {
-            val shown = rows.mapNotNullTo(HashSet()) { (it.message as? ChatMessage.UserText)?.id }
-            base.watched.filterTo(next) { it in shown }
-            if (!currentTurnComplete) rows.firstOrNull { it.message.isSettledUserText() }?.message?.id?.let(next::add)
-        }
-        val updated = base.copy(foreground = foreground, watched = if (next == base.watched) base.watched else next)
-        return if (updated == this) this else updated
-    }
-
-    /** The app went to the background: groups whose work has finished fold, and nothing stays watched. */
-    fun backgrounded(items: List<ChatDisplayItem>): WorkGroupExpansion {
-        val running = items.mapNotNullTo(HashSet()) { (it as? ChatDisplayItem.WorkGroup)?.group?.takeIf { g -> g.hasRunning && g.id in expanded }?.id }
-        return copy(watched = emptySet(), expanded = running, closed = emptySet())
+        val base = if (sessionId == this.sessionId) this else WorkGroupExpansion(sessionId = sessionId)
+        if (!foreground || currentTurnComplete) return base
+        val anchor = rows.firstOrNull { it.message.isSettledUserText() }
+            ?: rows.lastOrNull { it.message !is ChatMessage.UserText }
+            ?: return base
+        return if (anchor.key in base.watched) base else base.copy(watched = base.watched + anchor.key)
     }
 }
 

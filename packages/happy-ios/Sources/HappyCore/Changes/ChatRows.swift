@@ -12,7 +12,6 @@ public struct ChatWindowState: Equatable, Sendable {
     /// How many of the screen's requests have been carried out.
     public var grows = 0
     public var toggles = 0
-    public var backgrounds = 0
 
     public init() {}
 }
@@ -25,8 +24,6 @@ public struct ChatWindowRequests: Equatable, Sendable {
     public var grows = 0
     /// Work groups opened or closed, by id, in order.
     public var toggles: [String] = []
-    /// Times the app went to the background.
-    public var backgrounds = 0
 
     public init() {}
 }
@@ -74,25 +71,18 @@ public enum ChatWindowing {
         // rather than push history out from under the reader.
         if state.oldestRenderedId == nil, let last = window.last { state.oldestRenderedId = last.id }
 
-        if requests.backgrounds > state.backgrounds {
-            // Coming back to an idle session should not land on a wall of
-            // expanded tool calls.
-            let before = ChatDisplay.group(window, enabled: groupToolCalls, collapseCurrentTurn: currentTurnComplete)
-            state.groups.enterBackground(before)
-            state.backgrounds = requests.backgrounds
-        }
         state.groups.watch(window, currentTurnComplete: currentTurnComplete, inForeground: inForeground)
         let display = ChatDisplay.group(window, enabled: groupToolCalls, collapseCurrentTurn: currentTurnComplete)
         if requests.toggles.count > state.toggles {
             for id in requests.toggles[state.toggles...] {
                 for case .workGroup(let group) in display where group.id == id {
-                    state.groups.toggle(group, inForeground: inForeground)
+                    state.groups.toggle(group)
                 }
             }
             state.toggles = requests.toggles.count
         }
         let groups = state.groups
-        let items = ChatDisplay.listItems(display) { groups.isExpanded($0, inForeground: inForeground) }
+        let items = ChatDisplay.listItems(display) { groups.isExpanded($0) }
         return ChatWindowItems(items: items, display: display, state: state, reachesOldest: end >= newestFirst.count)
     }
 }

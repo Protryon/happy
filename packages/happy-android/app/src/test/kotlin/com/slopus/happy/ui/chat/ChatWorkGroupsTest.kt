@@ -58,12 +58,13 @@ class ChatWorkGroupsTest {
         ChatReduction.buildRow(ChatMessage.UserText("u1", "l1", 0, "Do it"), true)!!,
     )
 
+    private var shownRows by mutableStateOf(rows)
     private var thinking by mutableStateOf(false)
     private var foreground by mutableStateOf(true)
 
     private fun show(group: Boolean = true) = rule.setHappyContent {
         ChatScreen(
-            state = ChatState(ChatSnapshot(rows, loaded = true), info, sessionLoaded = true, online = true, thinking = thinking),
+            state = ChatState(ChatSnapshot(shownRows, loaded = true), info, sessionLoaded = true, online = true, thinking = thinking),
             draft = "",
             bubbleColor = "gray",
             actions = ChatScreenActions(),
@@ -105,9 +106,23 @@ class ChatWorkGroupsTest {
         headers(1)
     }
 
-    // The running turn draws flat; once it finishes it stays open (watched live) until the app goes to the background.
     @Test
-    fun aWatchedTurnStaysOpenUntilBackgrounded() {
+    fun readingSurvivesARefreshAndAReplacementAnswer() {
+        show()
+        rule.onNodeWithText("Worked 1m2s", useUnmergedTree = true).performClick()
+        tools(1)
+        shownRows = emptyList()
+        rule.waitForIdle()
+        tools(0)
+        shownRows = listOf(ChatReduction.buildRow(ChatMessage.AgentText("a2", 64_000, "One more thing"), true)!!) + rows
+        rule.waitForIdle()
+        tools(1)
+        headers(2)
+    }
+
+    // The running turn draws flat; once it finishes it stays open (watched live) across background and foreground changes.
+    @Test
+    fun aWatchedTurnStaysOpenWhenBackgrounded() {
         thinking = true
         show()
         tools(1)
@@ -118,7 +133,11 @@ class ChatWorkGroupsTest {
         headers(2)
         foreground = false
         rule.waitForIdle()
-        tools(0)
-        headers(1)
+        tools(1)
+        headers(2)
+        foreground = true
+        rule.waitForIdle()
+        tools(1)
+        headers(2)
     }
 }

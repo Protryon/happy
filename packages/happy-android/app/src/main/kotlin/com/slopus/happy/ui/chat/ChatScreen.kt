@@ -42,6 +42,7 @@ import com.slopus.happy.R
 import com.slopus.happy.chat.AgentQuestionAnswer
 import com.slopus.happy.chat.ChatSessionInfo
 import com.slopus.happy.chat.ChatState
+import com.slopus.happy.chat.WorkGroupExpansion
 import com.slopus.happy.chat.ComposerModes
 import com.slopus.happy.chat.isCurrentTurnComplete
 import com.slopus.happy.connection.LinkState
@@ -261,6 +262,8 @@ fun ChatScreen(
     }
     // Each chat's own scroll: one switched to in place (another tab) opens at its newest row.
     val listState = key(session?.id) { rememberLazyListState() }
+    // Keep the reader’s choices when a refresh briefly replaces the list with a loading placeholder.
+    val expansionState = remember(session?.id) { mutableStateOf(WorkGroupExpansion(session?.id)) }
     val loadOlder by rememberUpdatedState(actions.loadOlder)
     val pager = remember(session?.id) { OlderPager { loadOlder() } }
     val callbacks = remember(actions) {
@@ -391,6 +394,7 @@ fun ChatScreen(
                                             scrollButtonInset = cardInset?.takeIf { docked }?.let { with(density) { it.coerceAtLeast(0f).toDp() } },
                                             onNewestVisibleChange = if (floating) { visible -> atNewest = visible } else null,
                                             sessionId = session.id,
+                                            expansionState = expansionState,
                                             groupToolCalls = groupToolCalls,
                                             currentTurnComplete = isCurrentTurnComplete(state.thinking, session.agentState),
                                             foreground = foreground,
