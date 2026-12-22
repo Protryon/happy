@@ -91,7 +91,7 @@ object AgentDefaults {
     // Auto is the reviewed everyday mode for both shipped code agents. The
     // old CLI fallback is applied only when a machine version is known.
     private val codeAgentDefaults = mapOf(
-        AgentKey.Claude to AgentDefaultConfig("auto", "claude-opus-5-5", "medium"),
+        AgentKey.Claude to AgentDefaultConfig("auto", "claude-opus-5-6", "medium"),
         AgentKey.Codex to AgentDefaultConfig("auto", "gpt-6.1-sol", "medium"),
         AgentKey.Gemini to AgentDefaultConfig("default", "gemini-2.5-pro", null),
         AgentKey.Openclaw to AgentDefaultConfig("default", "default", null),
@@ -100,10 +100,6 @@ object AgentDefaults {
 
     /** `auto` first shipped in happy-cli 1.2.1-beta.2, for Claude and Codex alike. */
     const val CLI_VERSION_WITH_AUTO = "1.2.1-beta.2"
-
-    /** Opus 5.5 needs the Agent SDK happy-cli 1.2.6-beta.0 first requires. */
-    const val CLI_VERSION_WITH_OPUS_5_5 = "1.2.6-beta.0"
-    private const val CLAUDE_MODEL_BEFORE_OPUS_5_5 = "claude-opus-5"
 
     /** Fable 5.2 needs the Agent SDK happy-cli 1.2.7-beta.0 first requires. */
     const val CLI_VERSION_WITH_FABLE_5_2 = "1.2.7-beta.0"
@@ -131,10 +127,6 @@ object AgentDefaults {
     // The opposite of the auto gate on an unknown version: a missing or
     // mangled version keeps the old model, since a wrong guess fails every turn.
     private fun codeDefaultModelMode(agent: AgentKey, modelMode: String, cliVersion: String?): String {
-        if (agent == AgentKey.Claude && modelMode == "claude-opus-5-5") {
-            if (cliVersion.isNullOrEmpty() || !Versions.isWellFormed(cliVersion)) return CLAUDE_MODEL_BEFORE_OPUS_5_5
-            return if (Versions.compareWithPrerelease(cliVersion, CLI_VERSION_WITH_OPUS_5_5) >= 0) modelMode else CLAUDE_MODEL_BEFORE_OPUS_5_5
-        }
         if (agent == AgentKey.Agy && modelMode == "Gemini 4 Hydrogen") {
             if (cliVersion.isNullOrEmpty() || !Versions.isWellFormed(cliVersion)) return AGY_MODEL_BEFORE_GEMINI_4
             return if (Versions.compareWithPrerelease(cliVersion, CLI_VERSION_WITH_AGY_GEMINI_4) >= 0) modelMode else AGY_MODEL_BEFORE_GEMINI_4

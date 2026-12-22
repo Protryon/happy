@@ -91,6 +91,7 @@ object ModeOptions {
         ModeOption("claude-fable-5-2", "Fable 5.2", "1M context", AgentDefaults.CLI_VERSION_WITH_FABLE_5_2),
         ModeOption("claude-fable-5-1", "Fable 5.1"),
         ModeOption("claude-fable-5", "Fable 5"),
+        ModeOption("claude-opus-5-6", "Opus 5.6"),
         ModeOption("claude-opus-5-5", "Opus 5.5"),
         ModeOption("claude-opus-5", "Opus 5"),
         ModeOption("claude-sonnet-5-5", "Sonnet 5.5"),

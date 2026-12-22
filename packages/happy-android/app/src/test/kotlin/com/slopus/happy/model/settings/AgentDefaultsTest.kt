@@ -38,15 +38,13 @@ class AgentDefaultsTest {
     }
 
     @Test
-    fun claudeModelFollowsTheCliVersion() {
-        for (version in listOf("1.2.6-beta.0", "1.2.6-beta.1", "1.2.6", "1.3.0")) {
-            assertEquals(version, "claude-opus-5-5", AgentDefaults.codeDefaults("claude", version).modelMode)
-        }
-        for (version in listOf("1.2.5", "1.2.5-beta.2", "1.2.0", "not-a-version", null)) {
-            assertEquals("$version", "claude-opus-5", AgentDefaults.resolve(AgentDefaultOverrides(), "claude", version).modelMode)
+    fun claudeDefaultsToOpus56WhateverTheHappyCli() {
+        // The machine's own `claude` runs the model, so Happy's version does not gate it.
+        for (version in listOf("1.2.0", "1.2.5-beta.2", "1.2.6", "1.3.0", "not-a-version", null)) {
+            assertEquals("$version", "claude-opus-5-6", AgentDefaults.resolve(AgentDefaultOverrides(), "claude", version).modelMode)
         }
         for (version in listOf("1.2.5", "1.2.6-beta.0", "1.3.0", null)) {
-            for (model in listOf("claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5", "claude-haiku-5-5")) {
+            for (model in listOf("claude-opus-5-6", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5", "claude-haiku-5-5")) {
                 assertEquals(model, AgentDefaults.resolve(overrides(AgentKey.Claude to AgentDefaultOverride(modelMode = model)), "claude", version).modelMode)
             }
         }

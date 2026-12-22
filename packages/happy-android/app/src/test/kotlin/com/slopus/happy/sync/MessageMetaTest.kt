@@ -164,8 +164,8 @@ class MessageMetaTest {
         assertEquals(MessageModeMeta(model = Present(null)), mode(metadata("claude"), modelMode = "default"))
         // With no pick, the model the chip shows always goes out: left out,
         // Claude Code would run its own account default under that chip.
-        assertEquals(meta(model = "claude-opus-5-5"), mode(metadata("claude", "1.2.7"), overrides = overrides("{}")))
-        assertEquals(meta(model = "claude-opus-5"), mode(metadata(null, "1.2.5")))
+        assertEquals(meta(model = "claude-opus-5-6"), mode(metadata("claude", "1.2.7"), overrides = overrides("{}")))
+        assertEquals(meta(model = "claude-opus-5-6"), mode(metadata(null, "1.2.5")))
         // The model the CLI reports, as it reports it: the same model, so a no-op for the running session.
         assertEquals(meta(model = "claude-sonnet-5-5"), mode(metadata("claude", "1.2.7", currentModelCode = "claude-sonnet-5-5")))
         assertEquals(meta(model = "claude-opus-5[1m]"), mode(metadata("claude", currentModelCode = "claude-opus-5[1m]")))

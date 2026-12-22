@@ -121,7 +121,7 @@ class ComposerModesTest {
         fun keys(version: String?, selected: String? = null) =
             ModeOptions.availableModels("claude", plain("claude") { version?.let { put("version", it) } }, translate, selected).map { it.key }
         assertFalse("claude-fable-5-2" in keys("1.2.6"))
-        assertEquals(6, keys("1.2.6").size)
+        assertEquals(7, keys("1.2.6").size)
         assertEquals("claude-fable-5-2", keys("1.2.7-beta.0").first())
         assertEquals("claude-fable-5-2", keys(null).first())
         // A saved pick keeps its own row on an older CLI.
@@ -192,7 +192,7 @@ class ComposerModesTest {
         val haiku = AgentDefaultOverrides.parse(Json.parseToJsonElement("""{"claude":{"modelMode":"claude-haiku-5-5"}}"""))
 
         // Nothing reported yet: the chip's default goes out with the message, or Claude Code would pick its own.
-        check(claude(null), ComposerMirror(), null, chip = "claude-opus-5-5", sent = "claude-opus-5-5")
+        check(claude(null), ComposerMirror(), null, chip = "claude-opus-5-6", sent = "claude-opus-5-6")
         // The CLI reports what it runs: the chip shows that and the message sends it.
         check(claude("claude-sonnet-5-5"), ComposerMirror(), null, chip = "claude-sonnet-5-5", sent = "claude-sonnet-5-5")
         // A reported [1m] model shows the row that runs it and is sent as reported.

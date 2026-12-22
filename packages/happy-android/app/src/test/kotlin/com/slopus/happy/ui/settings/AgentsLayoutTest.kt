@@ -82,9 +82,9 @@ class AgentsLayoutTest {
         rule.onNodeWithText("ANTIGRAVITY").performScrollTo().assertIsDisplayed()
         rule.onAllNodesWithText("GEMINI").assertCountEquals(0)
         rule.onAllNodesWithText("OPENCLAW").assertCountEquals(0)
-        // No CLI version known: auto stays, Claude keeps the model before Opus 5.5.
+        // No CLI version known: auto stays, Claude defaults to Opus 5.6.
         rule.onAllNodesWithText("Default (Auto)").assertCountEquals(2)
-        rule.onNodeWithText("Default (Opus 5)").assertIsDisplayed()
+        rule.onNodeWithText("Default (Opus 5.6)").assertIsDisplayed()
         rule.onNodeWithText("Default (GPT-6.1 Sol)").assertIsDisplayed()
     }
 
@@ -139,7 +139,7 @@ class AgentsLayoutTest {
         rule.onNodeWithText("Haiku 5.5").assertIsDisplayed()
         rule.onNodeWithText("Clear Overrides").performClick()
         assertEquals(AgentDefaultOverrides(), overrides)
-        rule.onNodeWithText("Default (Opus 5)").assertIsDisplayed()
+        rule.onNodeWithText("Default (Opus 5.6)").assertIsDisplayed()
     }
 
     @Test
