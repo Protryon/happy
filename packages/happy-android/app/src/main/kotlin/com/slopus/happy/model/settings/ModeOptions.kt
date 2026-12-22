@@ -94,6 +94,7 @@ object ModeOptions {
         ModeOption("claude-opus-5-6", "Opus 5.6"),
         ModeOption("claude-opus-5-5", "Opus 5.5"),
         ModeOption("claude-opus-5", "Opus 5"),
+        ModeOption("claude-sonnet-5-6", "Sonnet 5.6"),
         ModeOption("claude-sonnet-5-5", "Sonnet 5.5"),
         ModeOption("claude-haiku-5-5", "Haiku 5.5"),
     )
