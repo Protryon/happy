@@ -295,6 +295,7 @@ class ChatFeed(
         val reduction = ChatReduction()
         val session = sessions.session(sessionId).map { it?.let(ChatSessionInfo::from) }.distinctUntilChanged()
         var display: ChatDisplay? = null
+        var current: ChatSessionInfo? = null
         val combined = combine(
             messages.messages(sessionId),
             session.map { true to it }.onStart { emit(false to null) },
@@ -309,11 +310,15 @@ class ChatFeed(
                 val shown = display?.takeIf { it.itemsFor(snapshot.rows, grouped, turnComplete) != null }
                     ?: ChatDisplay(snapshot.rows, grouped, turnComplete, groupChatRowsForDisplay(snapshot.rows, grouped, turnComplete))
                 display = shown
+                val online = live?.online ?: (info?.session?.active == true)
+                // The stored flag lags the socket, which never writes it: what reads the session (whether it can be resumed) must agree with [ChatState.online].
+                val now = info?.takeIf { it.session.active != online }?.let { it.copy(session = it.session.copy(active = online)) } ?: info
+                current = current?.takeIf { it == now } ?: now
                 ChatState(
                     snapshot = snapshot,
-                    session = info,
+                    session = current,
                     sessionLoaded = sessionLoaded,
-                    online = live?.online ?: (info?.session?.active == true),
+                    online = online,
                     thinking = thinking,
                     activeAt = live?.activeAt?.takeIf { it > 0 } ?: info?.session?.activeAt ?: 0,
                     display = shown,

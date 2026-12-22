@@ -1,5 +1,8 @@
 package com.slopus.happy.chat
 
+import com.slopus.happy.data.MachineRecord
+import com.slopus.happy.model.Machine
+import com.slopus.happy.ui.home.resumeAvailability
 import com.slopus.happy.data.MessageRecord
 import com.slopus.happy.data.OutboxKind
 import com.slopus.happy.data.OutboxRecord
@@ -205,5 +208,37 @@ class ChatFeedTest {
         record.value = null
         val deleted = feed.state("s").first { it.sessionLoaded && it.session == null }
         assertEquals(1, deleted.snapshot.rows.size)
+    }
+
+    /**
+     * A session that just stopped: the socket says it is gone, the stored row
+     * still says it is active. It must count as resumable, or a send goes out
+     * to a session nothing runs.
+     */
+    @Test
+    fun aSessionTheSocketSaysIsGoneCanBeResumed() = runBlocking {
+        val metadata = """{"path":"/p","host":"h","machineId":"m1","claudeSessionId":"abc"}"""
+        val feed = ChatFeed(
+            messages = object : ChatMessagesSource {
+                override fun messages(sessionId: String): Flow<ChatPage> = MutableStateFlow(ChatPage(emptyList()))
+                override suspend fun loadOlder(sessionId: String) = false
+            },
+            sessions = object : ChatSessionSource {
+                override fun session(sessionId: String): Flow<SessionRecord?> = MutableStateFlow(session(metadata, active = true))
+            },
+            presence = object : ChatPresenceSource {
+                override fun presence(sessionId: String): Flow<SessionPresenceState?> = MutableStateFlow(SessionPresenceState(online = false, activeAt = 9))
+            },
+        )
+        val machine = Machine.from(
+            MachineRecord(
+                "m1", 1, 1, 1, true, 1,
+                """{"host":"h","platform":"linux","happyCliVersion":"1.0.0","happyHomeDir":"/h/.happy","homeDir":"/h","resumeSupport":{"rpcAvailable":true}}""",
+                1, null, 1, "",
+            ),
+        )
+        val state = feed.state("s").first { it.session != null && it.activeAt == 9L }
+        assertEquals(SessionState.Disconnected, state.sessionState)
+        assertTrue(resumeAvailability(state.session!!.session, machine).canResume)
     }
 }

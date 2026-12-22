@@ -33,6 +33,7 @@ import com.slopus.happy.ui.home.HomeServices
 import com.slopus.happy.ui.home.NewSessionRoute
 import com.slopus.happy.ui.node
 import com.slopus.happy.ui.setHappyContent
+import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Rule
@@ -241,6 +242,40 @@ class ChatRouteTest {
         rule.onNodeWithText("Resume Session").performClick()
         rule.waitUntil(5_000) { resumed.isNotEmpty() }
         assertEquals(listOf("s2" to "m1"), resumed)
+    }
+
+    /** A message to a disconnected session resumes it first: sent before, the CLI would skip it. */
+    @Test
+    fun sendingToADisconnectedSessionResumesItFirst() {
+        graph.store.upsertSessions(
+            listOf(session("s2", """{"path":"/home/me/app","host":"devbox","machineId":"m1","claudeSessionId":"abc","flavor":"claude","summary":{"text":"Old","updatedAt":1}}""")),
+        )
+        graph.store.upsertMachines(
+            listOf(
+                MachineRecord(
+                    "m1", 1, 1, 1, true, 1,
+                    """{"host":"devbox","platform":"linux","happyCliVersion":"1.0.0","happyHomeDir":"/h/.happy","homeDir":"/h","resumeSupport":{"rpcAvailable":true}}""",
+                    1, null, 1, "",
+                ),
+            ),
+        )
+        val calls = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val actions = object : ChatActions by UnavailableChatActions {
+            override suspend fun setDraft(sessionId: String, text: String) = Unit
+            override suspend fun resume(sessionId: String, machineId: String, model: String?, permissionMode: String?): SpawnSessionResult {
+                calls += "resume $sessionId on $machineId"
+                return SpawnSessionResult.Success(sessionId)
+            }
+            override suspend fun send(sessionId: String, text: String, meta: JsonObject?, attachments: List<JsonObject>, awaitDelivery: Boolean) {
+                calls += "send $sessionId $text"
+            }
+        }
+        open("s2", actions)
+        rule.waitUntilAtLeastOneExists(hasTestTag(SessionNoticeTags.RESUME), 5_000)
+        rule.node(ComposerTags.INPUT).performTextInput("carry on")
+        rule.node(ComposerTags.PRIMARY).performClick()
+        rule.waitUntil(5_000) { calls.size == 2 }
+        assertEquals(listOf("resume s2 on m1", "send s2 carry on"), calls.toList())
     }
 
     /** An outdated CLI shows the pill until it is tapped, which acknowledges that version on that machine. */

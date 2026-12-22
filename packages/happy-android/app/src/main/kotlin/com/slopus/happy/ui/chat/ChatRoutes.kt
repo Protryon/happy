@@ -10,6 +10,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -57,6 +58,7 @@ import com.slopus.happy.resume.ChatResumeOps
 import com.slopus.happy.resume.ResumeOutcome
 import com.slopus.happy.resume.SessionResumer
 import com.slopus.happy.resume.rememberResumeTexts
+import com.slopus.happy.sync.AccountSync
 import com.slopus.happy.sync.AgentModeField
 import com.slopus.happy.sync.ComposerMirror
 import com.slopus.happy.sync.DEFAULT_AGENT_ACCOUNT
@@ -79,11 +81,13 @@ import com.slopus.happy.ui.files.MessageDetailRoute
 import com.slopus.happy.ui.files.toolPressRoute
 import com.slopus.happy.ui.home.SessionViewingEffect
 import com.slopus.happy.ui.home.resumeAvailability
+import com.slopus.happy.ui.home.withPresence
 import com.slopus.happy.ui.usage.LocalUsageDisplay
 import com.slopus.happy.ui.usage.UsageDisplay
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -206,7 +210,7 @@ private fun ChatRoute(
     val modesMetadata = metadata ?: anchor?.metadata
     val modesMirror = if (metadata == null && anchor != null) anchorMirror ?: mirror else mirror
     val machineId = metadata?.machineId
-    val machine by rememberMachine(graph, machineId)
+    val machine by rememberMachine(graph, account, machineId)
     // Codex's own model list for the computer's login: the session's pickers fall back to it.
     val machineCodexModels = machine?.metadata?.codexModels
     val modes = remember(drafting, draftOptions, modesMetadata, modesMirror, settings.agentDefaultOverrides, machineCodexModels) {
@@ -511,11 +515,17 @@ private fun ChatState.stands(): Boolean = sessionLoaded && (session == null || s
 /** How long a chat switched to may leave the last one on screen before its spinner shows. */
 private const val SWITCH_HOLD_MILLIS = 300L
 
-/** The session's machine as the store has it now, re-read when machines change (off the main thread). */
+/**
+ * The session's machine as the store has it now, re-read when machines change (off the main thread),
+ * online as the socket last said: its heartbeats are never stored.
+ */
 @Composable
-private fun rememberMachine(graph: AppGraph, machineId: String?): State<Machine?> {
+private fun rememberMachine(graph: AppGraph, account: AccountSync?, machineId: String?): State<Machine?> {
     val versions by graph.store.versions.collectAsStateWithLifecycle()
-    return produceState<Machine?>(null, machineId, versions.machines, versions.machineActivity) {
+    val stored = produceState<Machine?>(null, machineId, versions.machines, versions.machineActivity) {
         value = machineId?.let { id -> withContext(Dispatchers.IO) { graph.store.machine(id)?.let(Machine::from) } }
     }
+    val live = remember(account, machineId) { account?.presence?.machines?.map { it[machineId] }?.distinctUntilChanged() ?: flowOf(null) }
+        .collectAsStateWithLifecycle(null)
+    return remember(stored, live) { derivedStateOf { stored.value?.let { machine -> live.value?.let(machine::withPresence) ?: machine } } }
 }
