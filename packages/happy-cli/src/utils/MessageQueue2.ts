@@ -2,7 +2,7 @@ import { logger } from "@/ui/logger";
 
 export type PendingAttachment = { data: Uint8Array; mimeType: string; name: string };
 
-interface QueueItem<T> {
+export interface QueueItem<T> {
     message: string;
     mode: T;
     modeHash: string;
@@ -217,6 +217,26 @@ export class MessageQueue2<T> {
         }
 
         logger.debug(`[MessageQueue2] unshift() completed. Queue size: ${this.queue.length}`);
+    }
+
+    /**
+     * Take the messages at the head of the queue that `accepts` allows, up to
+     * the first it does not or one that must run alone, so order is kept.
+     */
+    takeWhile(accepts: (item: QueueItem<T>) => boolean): QueueItem<T>[] {
+        const taken: QueueItem<T>[] = [];
+        while (this.queue.length > 0 && !this.queue[0].isolate && accepts(this.queue[0])) {
+            taken.push(this.queue.shift()!);
+        }
+        return taken;
+    }
+
+    /**
+     * Return a taken message to the head of the queue, attachments and all.
+     * For a consumer that has stopped: it wakes no waiter and calls no handler.
+     */
+    putBack(item: QueueItem<T>): void {
+        this.queue.unshift(item);
     }
 
     /**

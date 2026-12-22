@@ -4,6 +4,7 @@ import type { MessageParam } from '@anthropic-ai/sdk/resources'
 import { mapToClaudeMode } from "./utils/permissionMode";
 import { claudeCheckSession } from "./utils/claudeCheckSession";
 import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { parseSpecialCommand } from "@/parsers/specialCommands";
 import { logger } from "@/lib";
 import { PushableAsyncIterable } from "@/utils/PushableAsyncIterable";
@@ -16,6 +17,19 @@ import { fromRateLimitEvent, windowsFromGetUsage, type UnboundRateLimit, type Us
 import type { UsageLimitWindow } from "@/api/types";
 import { pluginsFromArgs } from './utils/pluginsFromArgs';
 import { claudeProviderAuthMessage } from './utils/providerAuth';
+
+/**
+ * Sends a message into the running turn. `restore` is called if Claude stops
+ * before reading it, so the caller can queue it again.
+ */
+export type SteerClaude = (content: MessageParam['content'], restore: () => void) => void;
+
+/**
+ * Claude Code's report on a message sent with a uuid, by that uuid: `queued`,
+ * then `started` when the model gets it (in the running turn or one of its
+ * own), then a final state. The SDK emits it but does not type it.
+ */
+type CommandLifecycle = { type: 'command_lifecycle'; command_uuid: string; state: string };
 
 export async function claudeRemote(opts: {
 
@@ -37,7 +51,10 @@ export async function claudeRemote(opts: {
 
     // Dynamic parameters
     nextMessage: () => Promise<{ message: MessageParam['content'], mode: EnhancedMode } | null>,
-    onReady: (status?: 'failed') => void | Promise<void>,
+    /** A turn ended. 'continuing': Claude starts another at once, for a message it had not read yet. */
+    onReady: (status?: 'failed' | 'continuing') => void | Promise<void>,
+    /** Hands over a way to send into the running turn while there is one, null once there is not. */
+    onSteerChange?: (steer: SteerClaude | null) => void,
     isAborted: (toolCallId: string) => boolean,
 
     // Callbacks
@@ -161,14 +178,31 @@ export async function claudeRemote(opts: {
 
     // Push initial message
     let messages = new PushableAsyncIterable<SDKUserMessage>();
-    messages.push({
-        type: 'user',
-        parent_tool_use_id: null,
-        message: {
-            role: 'user',
-            content: initial.message,
-        },
-    });
+
+    // Messages sent but not yet read by the model, by uuid. Claude Code runs
+    // whatever is left here when a turn ends as the next turn, unprompted.
+    // Filled only once it has reported a lifecycle: a Claude Code that does
+    // not could never clear it, and gets no mid-turn messages either.
+    const unread = new Map<string, (() => void) | null>();
+    let reportsLifecycle = false;
+    const send = (content: MessageParam['content'], extra?: { priority: 'next'; restore: () => void }) => {
+        const uuid = randomUUID();
+        if (reportsLifecycle) unread.set(uuid, extra?.restore ?? null);
+        messages.push({
+            type: 'user',
+            parent_tool_use_id: null,
+            uuid,
+            ...(extra ? { priority: extra.priority } : {}),
+            message: { role: 'user', content },
+        });
+    };
+    let steerable = false;
+    const setSteerable = (next: boolean) => {
+        if (steerable === next) return;
+        steerable = next;
+        opts.onSteerChange?.(next ? (content, restore) => send(content, { priority: 'next', restore }) : null);
+    };
+    send(initial.message);
 
     // Start the loop
     const response = query({
@@ -258,11 +292,54 @@ export async function claudeRemote(opts: {
             });
     };
 
+    // Wait for the next user message without blocking the message loop.
+    // Background task messages (task_started, task_progress, task_notification)
+    // continue flowing through while we wait for user input. A turn Claude
+    // starts for one of those ends with the wait still open: keep that one.
+    let waitingForMessage = false;
+    const requestNextMessage = () => {
+        if (waitingForMessage) return;
+        waitingForMessage = true;
+        opts.nextMessage().then((next) => {
+            waitingForMessage = false;
+            if (!next) {
+                messages.end();
+            } else {
+                mode = next.mode;
+                send(next.message);
+            }
+        }).catch(() => {
+            messages.end();
+        });
+    };
+    // Between a turn's end and the start of the one Claude owes an unread message.
+    let awaitingOwnTurn = false;
+
     updateThinking(true);
     try {
         logger.debug(`[claudeRemote] Starting to iterate over response`);
 
         for await (const message of response) {
+            if ((message as { type: string }).type === 'command_lifecycle') {
+                const { command_uuid: uuid, state } = message as unknown as CommandLifecycle;
+                logger.debug(`[claudeRemote] Message ${uuid} ${state}`);
+                reportsLifecycle = true;
+                if (state === 'queued') continue;
+                const wasUnread = unread.delete(uuid);
+                if (state === 'started') {
+                    awaitingOwnTurn = false;
+                    // While a wait is open the message goes in through that.
+                    if (!isCompactCommand && !waitingForMessage) setSteerable(true);
+                } else if (wasUnread && awaitingOwnTurn && unread.size === 0) {
+                    // Dropped without running, so the turn we expected is not coming.
+                    awaitingOwnTurn = false;
+                    setSteerable(false);
+                    updateThinking(false);
+                    await opts.onReady();
+                    requestNextMessage();
+                }
+                continue;
+            }
             const authMessage = claudeProviderAuthMessage(message);
             if (authMessage && !providerAuthFailed) {
                 providerAuthFailed = true;
@@ -336,8 +413,15 @@ export async function claudeRemote(opts: {
 
             // Handle result messages
             if (message.type === 'result') {
-                updateThinking(false);
-                logger.debug('[claudeRemote] Result received');
+                // Claude goes straight on to a message it has not read, so the
+                // session stays busy (and can be stopped) until that is done.
+                const continuing = unread.size > 0;
+                awaitingOwnTurn = continuing;
+                if (!continuing) {
+                    setSteerable(false);
+                    updateThinking(false);
+                }
+                logger.debug(`[claudeRemote] Result received${continuing ? '; continuing with an unread message' : ''}`);
 
                 // Fire-and-forget: unavailable for API key / Bedrock / Vertex
                 // sessions and experimental besides, so failures are ignored.
@@ -355,24 +439,14 @@ export async function claudeRemote(opts: {
                 // Send ready event
                 if (providerAuthFailed) {
                     await opts.onReady('failed');
+                } else if (continuing) {
+                    await opts.onReady('continuing');
                 } else {
                     await opts.onReady();
                 }
                 providerAuthFailed = false;
 
-                // Wait for next user message without blocking the message loop.
-                // Background task messages (task_started, task_progress, task_notification)
-                // continue flowing through while we wait for user input.
-                opts.nextMessage().then((next) => {
-                    if (!next) {
-                        messages.end();
-                    } else {
-                        mode = next.mode;
-                        messages.push({ type: 'user', parent_tool_use_id: null, message: { role: 'user', content: next.message } });
-                    }
-                }).catch(() => {
-                    messages.end();
-                });
+                if (!continuing) requestNextMessage();
             }
 
             // Handle tool result
@@ -396,6 +470,10 @@ export async function claudeRemote(opts: {
             throw e;
         }
     } finally {
+        setSteerable(false);
+        // Stopped or crashed with messages unread: hand them back, last first,
+        // so each goes to the head of the queue and they end up in order.
+        for (const restore of [...unread.values()].reverse()) restore?.();
         updateThinking(false);
     }
 }

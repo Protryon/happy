@@ -4,6 +4,8 @@ import { claudeRemoteLauncher } from './claudeRemoteLauncher';
 import { closeClaudeTurnWithStatus, mapClaudeLogMessageToSessionEnvelopes, type ClaudeSessionProtocolState } from './utils/sessionProtocolMapper';
 import { CLAUDE_LOGIN_EXPIRED_MESSAGE } from './utils/providerAuth';
 import type { SessionEnvelope } from '@slopus/happy-wire';
+import { MessageQueue2 } from '@/utils/MessageQueue2';
+import type { EnhancedMode } from './loop';
 
 // Exercise the real outgoing queue, SDK converter and protocol mapper without
 // a terminal, credential store, provider process, relay or push service.
@@ -30,7 +32,7 @@ function fixture() {
     const envelopes: SessionEnvelope[] = [];
     const session = {
         sessionId: 'fixture-session', path: '/fixture/project', hookSettingsPath: '/fixture/settings.json',
-        queue: { size: () => 0 },
+        queue: { size: () => 0, setOnMessage: vi.fn(), takeWhile: () => [] },
         consumeOneTimeFlags: vi.fn(),
         api: { push: () => ({ sendSessionNotification: notification }) },
         client: {
@@ -165,5 +167,61 @@ describe('claudeRemoteLauncher model metadata', () => {
             });
         await claudeRemoteLauncher(session as any);
         expect(metadata).toMatchObject({ currentModelCode: 'claude-sonnet-5-5', tools: ['Bash'] });
+    });
+});
+
+describe('claudeRemoteLauncher mid-turn messages', () => {
+    beforeEach(() => { vi.mocked(claudeRemote).mockReset(); });
+
+    it('sends messages into the running turn, and holds commands, mode changes and what is behind them', async () => {
+        const { session, stop } = fixture();
+        const queue = new MessageQueue2<EnhancedMode>((mode) => mode.model ?? '');
+        (session as any).queue = queue;
+        const opus: EnhancedMode = { permissionMode: 'default', model: 'opus' };
+        const queued = () => queue.queue.map((item) => item.message);
+        vi.mocked(claudeRemote).mockImplementationOnce(async opts => {
+            queue.push('first', opus);
+            await opts.nextMessage();
+
+            // Sent before the turn can take it: goes in as soon as it can.
+            queue.push('early', opus);
+            expect(queued()).toEqual(['early']);
+            const steered: unknown[] = [];
+            const restores: Array<() => void> = [];
+            opts.onSteerChange?.((content, restore) => { steered.push(content); restores.push(restore); });
+            queue.push('also this', opus);
+            expect(steered).toEqual(['early', 'also this']);
+
+            queue.push('/cost', opus);
+            queue.push('after the command', opus);
+            expect(queued()).toEqual(['/cost', 'after the command']);
+            queue.reset();
+            queue.push('on fable', { permissionMode: 'default', model: 'fable' });
+            expect(queued()).toEqual(['on fable']);
+            queue.reset();
+
+            // The turn is over: nothing goes in, and an unread message comes back first.
+            opts.onSteerChange?.(null);
+            queue.push('later', opus);
+            restores[1]();
+            expect(queued()).toEqual(['also this', 'later']);
+            expect(steered).toHaveLength(2);
+            stop();
+        });
+        await claudeRemoteLauncher(session as any);
+        expect(claudeRemote).toHaveBeenCalledOnce();
+    });
+
+    it('ends the turn without a done push when Claude goes on to an unread message', async () => {
+        const { session, notification, stop } = fixture();
+        vi.mocked(claudeRemote).mockImplementationOnce(async opts => {
+            await opts.onReady('continuing');
+            expect(session.client.closeClaudeSessionTurn).toHaveBeenCalledWith('completed');
+            expect(notification).not.toHaveBeenCalled();
+            await opts.onReady();
+            expect(notification).toHaveBeenCalledOnce();
+            stop();
+        });
+        await claudeRemoteLauncher(session as any);
     });
 });

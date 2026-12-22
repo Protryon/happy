@@ -3,7 +3,7 @@ import { Session } from "./session";
 import { MessageBuffer } from "@/ui/ink/messageBuffer";
 import { RemoteModeDisplay } from "@/ui/ink/RemoteModeDisplay";
 import React from "react";
-import { claudeRemote } from "./claudeRemote";
+import { claudeRemote, type SteerClaude } from "./claudeRemote";
 import { claudeProviderAuthErrorMessage } from './utils/providerAuth';
 import { PermissionHandler } from "./utils/permissionHandler";
 import { mergeUsageLimits } from "./utils/usageLimits";
@@ -20,6 +20,7 @@ import { getAskUserQuestionToolCallIds } from "./utils/questionNotification";
 import { launchFailureMessage } from "./utils/launchFailureMessage";
 import { cleanupStdinAfterInk } from "@/utils/terminalStdinCleanup";
 import type { ContentBlockParam } from '@anthropic-ai/sdk/resources';
+import type { PendingAttachment } from '@/utils/MessageQueue2';
 import { withUsageCommand } from '@/usage/usageReply';
 
 interface PermissionsField {
@@ -27,6 +28,37 @@ interface PermissionsField {
     result: 'approved' | 'denied';
     mode?: 'default' | 'acceptEdits' | 'bypassPermissions' | 'plan';
     allowedTools?: string[];
+}
+
+/** A user message as Claude takes it: its images, then its text. */
+function toClaudeContent(text: string, attachments: PendingAttachment[] = []): string | ContentBlockParam[] {
+    if (attachments.length === 0) return text;
+    const contentBlocks: ContentBlockParam[] = [];
+    for (const att of attachments) {
+        // Detect media type from the decrypted bytes' magic header
+        // rather than trusting the wire-supplied mimeType. iOS image
+        // pickers happily report things like "image/heic" or no
+        // mimeType at all, which the Anthropic API rejects with a
+        // strict enum validation error. If the bytes look like one
+        // of the four formats Claude accepts, send that label —
+        // otherwise skip the attachment with a debug log.
+        const detected = detectClaudeImageMime(att.data);
+        if (!detected) {
+            logger.debug(`[remote] Skipping unsupported attachment (no magic-byte match): ${att.name}, claimed mimeType=${att.mimeType}`);
+            continue;
+        }
+        contentBlocks.push({
+            type: 'image',
+            source: {
+                type: 'base64',
+                media_type: detected,
+                data: Buffer.from(att.data).toString('base64'),
+            },
+        });
+    }
+    contentBlocks.push({ type: 'text', text });
+    logger.debug(`[remote] Combined ${contentBlocks.length - 1} image(s) with text message`);
+    return contentBlocks;
 }
 
 export async function claudeRemoteLauncher(session: Session): Promise<'switch' | 'exit'> {
@@ -308,6 +340,22 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
             abortFuture = new Future<void>();
             let modeHash: string | null = null;
             let mode: EnhancedMode | null = null;
+
+            // A message sent while Claude works goes into the running turn, so
+            // Claude reads it at its next step. It waits for the turn to end
+            // instead if it is a slash command or changes the mode (a turn's
+            // settings are fixed), and so does everything queued behind it.
+            let steer: SteerClaude | null = null;
+            const steerQueued = () => {
+                if (!steer || pending) return;
+                const items = session.queue.takeWhile((item) =>
+                    item.modeHash === modeHash && !item.message.trimStart().startsWith('/'));
+                for (const item of items) {
+                    logger.debug('[remote]: sending message into the running turn');
+                    steer(toClaudeContent(item.message, item.attachments), () => session.queue.putBack(item));
+                }
+            };
+            session.queue.setOnMessage(steerQueued);
             try {
                 const remoteResult = await claudeRemote({
                     sessionId: session.sessionId,
@@ -341,41 +389,8 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
                             // Per-message attachments are already claimed by the message
                             // when it was pushed onto the queue, so there is no race window
                             // to wait out here — just consume what travelled with the batch.
-                            const attachments = msg.attachments ?? [];
-                            if (attachments.length > 0) {
-                                const contentBlocks: ContentBlockParam[] = [];
-                                for (const att of attachments) {
-                                    // Detect media type from the decrypted bytes' magic header
-                                    // rather than trusting the wire-supplied mimeType. iOS image
-                                    // pickers happily report things like "image/heic" or no
-                                    // mimeType at all, which the Anthropic API rejects with a
-                                    // strict enum validation error. If the bytes look like one
-                                    // of the four formats Claude accepts, send that label —
-                                    // otherwise skip the attachment with a debug log.
-                                    const detected = detectClaudeImageMime(att.data);
-                                    if (!detected) {
-                                        logger.debug(`[remote] Skipping unsupported attachment (no magic-byte match): ${att.name}, claimed mimeType=${att.mimeType}`);
-                                        continue;
-                                    }
-                                    contentBlocks.push({
-                                        type: 'image' as const,
-                                        source: {
-                                            type: 'base64' as const,
-                                            media_type: detected,
-                                            data: Buffer.from(att.data).toString('base64'),
-                                        },
-                                    });
-                                }
-                                contentBlocks.push({ type: 'text' as const, text: msg.message });
-                                logger.debug(`[remote] Combined ${contentBlocks.length - 1} image(s) with text message`);
-                                return {
-                                    message: contentBlocks,
-                                    mode: msg.mode,
-                                };
-                            }
-
                             return {
-                                message: msg.message,
+                                message: toClaudeContent(msg.message, msg.attachments),
                                 mode: msg.mode
                             }
                         }
@@ -425,13 +440,17 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
                         logger.debug('[remote]: Session reset');
                         session.clearSessionId();
                     },
+                    onSteerChange: (next) => {
+                        steer = next;
+                        steerQueued();
+                    },
                     onReady: async (status) => {
                         // Assistant messages are queued until the next tick. Deliver
                         // them before closing an auth-failed turn, or the close can
                         // run before the mapper has even opened that turn.
                         if (status === 'failed') await messageQueue.flush();
-                        session.client.closeClaudeSessionTurn(status ?? 'completed');
-                        if (status !== 'failed' && !pending && session.queue.size() === 0) {
+                        session.client.closeClaudeSessionTurn(status === 'failed' ? 'failed' : 'completed');
+                        if (!status && !pending && session.queue.size() === 0) {
                             session.api.push().sendSessionNotification({
                                 kind: 'done',
                                 metadata: session.client.getMetadata(),
@@ -465,6 +484,7 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
             } finally {
 
                 logger.debug('[remote]: launch finally');
+                session.queue.setOnMessage(null);
 
                 // Terminate all ongoing tool calls
                 for (let [toolCallId, { parentToolCallId }] of ongoingToolCalls) {

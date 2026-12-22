@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { claudeRemote } from './claudeRemote';
+import { claudeRemote, type SteerClaude } from './claudeRemote';
 import { query } from '@/claude/sdk';
 import type { EnhancedMode } from './loop';
 
@@ -243,5 +243,118 @@ describe('claudeRemote', () => {
             type: 'assistant',
             isCompactSummary: true,
         }));
+    });
+
+    describe('messages sent mid-turn', () => {
+        type Sent = { uuid: string; priority?: string; message: { content: unknown } };
+        const life = (message: Sent, state: string) => ({ type: 'command_lifecycle', command_uuid: message.uuid, state });
+        const result = { type: 'result', subtype: 'success', is_error: false, result: 'Done' };
+
+        /** Runs `script` as Claude Code: it reads what Happy sends and yields what Claude reports. */
+        async function run(script: (read: () => Promise<Sent>, steer: (text: string) => void) => AsyncGenerator<unknown>) {
+            let steerFn: SteerClaude | null = null;
+            const restored: string[] = [];
+            vi.mocked(query).mockImplementation(({ prompt }) => {
+                const input = (prompt as AsyncIterable<Sent>)[Symbol.asyncIterator]();
+                return {
+                    [Symbol.asyncIterator]: () => script(
+                        async () => (await input.next()).value,
+                        (text) => steerFn!(text, () => restored.push(text)),
+                    ),
+                } as any;
+            });
+            const onReady = vi.fn();
+            const onMessage = vi.fn();
+            const thinking: boolean[] = [];
+            const nextMessage = vi.fn().mockResolvedValueOnce({ message: 'Go', mode }).mockResolvedValue(null);
+            await claudeRemote({
+                sessionId: null, path: '/fixture/project', allowedTools: [], hookSettingsPath: '/fixture/settings.json',
+                nextMessage, onReady, onMessage,
+                onSteerChange: (next) => { steerFn = next; },
+                onThinkingChange: (value) => thinking.push(value),
+                canCallTool: async () => ({ behavior: 'allow', updatedInput: {} }),
+                isAborted: () => false, onSessionFound: vi.fn(),
+            });
+            return { onReady, onMessage, thinking, nextMessage, restored, steerable: () => steerFn !== null };
+        }
+
+        it('goes into the running turn, which stays one turn', async () => {
+            const run1 = await run(async function* (read, steer) {
+                const first = await read();
+                yield life(first, 'queued');
+                yield life(first, 'started');
+                steer('Also this');
+                const second = await read();
+                expect(second).toMatchObject({ priority: 'next', message: { content: 'Also this' } });
+                yield life(second, 'queued');
+                yield life(second, 'started');
+                yield life(second, 'completed');
+                yield result;
+                yield life(first, 'completed');
+            });
+            expect(run1.onReady.mock.calls).toEqual([[]]);
+            expect(run1.thinking).toEqual([true, false]);
+            expect(run1.nextMessage).toHaveBeenCalledTimes(2);
+            expect(run1.onMessage.mock.calls.map(([m]) => m.type)).toEqual(['result']);
+            expect(run1.restored).toEqual([]);
+            expect(run1.steerable()).toBe(false);
+        });
+
+        it('stays busy when the turn ends first and Claude runs the message next', async () => {
+            const run1 = await run(async function* (read, steer) {
+                const first = await read();
+                yield life(first, 'queued');
+                yield life(first, 'started');
+                steer('Too late');
+                const second = await read();
+                yield result;
+                yield life(first, 'completed');
+                yield life(second, 'started');
+                yield result;
+                yield life(second, 'completed');
+            });
+            expect(run1.onReady.mock.calls).toEqual([['continuing'], []]);
+            expect(run1.thinking).toEqual([true, false]);
+            expect(run1.nextMessage).toHaveBeenCalledTimes(2);
+        });
+
+        it('goes idle when Claude drops the message it was expected to run', async () => {
+            const run1 = await run(async function* (read, steer) {
+                const first = await read();
+                yield life(first, 'started');
+                steer('Dropped');
+                const second = await read();
+                yield result;
+                yield life(second, 'cancelled');
+            });
+            expect(run1.onReady.mock.calls).toEqual([['continuing'], []]);
+            expect(run1.thinking).toEqual([true, false]);
+            expect(run1.nextMessage).toHaveBeenCalledTimes(2);
+        });
+
+        it('hands unread messages back when Claude stops', async () => {
+            const run1 = await run(async function* (read, steer) {
+                const first = await read();
+                yield life(first, 'started');
+                steer('One');
+                steer('Two');
+                yield life(await read(), 'queued');
+            });
+            // Last first, each to the head of the queue.
+            expect(run1.restored).toEqual(['Two', 'One']);
+        });
+
+        it('offers no mid-turn sending with a Claude Code that does not report on messages', async () => {
+            const onSteer = vi.fn();
+            vi.mocked(query).mockReturnValue({ async *[Symbol.asyncIterator]() { yield authAssistant; yield result; } } as any);
+            await claudeRemote({
+                sessionId: null, path: '/fixture/project', allowedTools: [], hookSettingsPath: '/fixture/settings.json',
+                nextMessage: vi.fn().mockResolvedValueOnce({ message: 'Go', mode }).mockResolvedValue(null),
+                onReady: vi.fn(), onMessage: vi.fn(), onSteerChange: onSteer,
+                canCallTool: async () => ({ behavior: 'allow', updatedInput: {} }),
+                isAborted: () => false, onSessionFound: vi.fn(),
+            });
+            expect(onSteer).not.toHaveBeenCalled();
+        });
     });
 });
