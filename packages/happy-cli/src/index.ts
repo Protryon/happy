@@ -28,6 +28,7 @@ import { handleConnectCommand } from './commands/connect'
 import { handleAccountCommand } from './commands/account'
 import { takeAccountFlag } from './agentAccounts/agentAccounts'
 import { handleSandboxCommand } from './commands/sandbox'
+import { raisePriority } from './utils/raisePriority'
 import { spawnHappyCLI } from './utils/spawnHappyCLI'
 import { claudeCliPath } from './claude/claudeLocal'
 import { isPermissionMode } from './claude/utils/permissionMode'
@@ -40,6 +41,7 @@ import { sanitizeSessionEnvironment } from './daemon/sessionEnvironment'
 
 
 (async () => {
+  raisePriority()
   const args = process.argv.slice(2)
 
   // If --version is passed - do not log, its likely daemon inquiring about our version
