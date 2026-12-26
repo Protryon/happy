@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.DisableSelection
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.ui.platform.LocalHapticFeedback
 import com.slopus.happy.ui.components.PageProgressIndicator as CircularProgressIndicator
 import androidx.compose.material3.Text
@@ -186,8 +185,9 @@ fun MessageView(row: ChatRow, bubble: BubblePalette, callbacks: MessageCallbacks
  * Goal: the goal in the bubble, then locate-outline 16 and "Sent as goal"
  * (14, agentEventText) 8 apart at 0.72. Command: its args in a bubble if
  * any, then a chip "/name" (mono 13, input text) with padding 10/2, radius
- * 10, a 1 divider border, at 0.65. Long press opens the Copy menu
- * ([LongPressCopyable]). [attachments] (a conversation's photos) go under
+ * 10, a 1 divider border, at 0.65. Holding the words selects them
+ * ([MessageSelection]); where messages lift ([LocalMessageLift]), or have a
+ * menu of their own, the hold does that instead ([LongPressCopyable]). [attachments] (a conversation's photos) go under
  * the body, above the status line, and are not dimmed while pending.
  */
 @Composable
@@ -322,16 +322,7 @@ fun UserMessage(
                 source.lift(copyText, menuActions, card = false, selectable = selectable)
             }
         }
-        LongPressCopyable(
-            text = copyText,
-            lift = lift,
-            selectable = selectable,
-            actions = menuActions,
-            modifier = Modifier
-                .testTag(MessageTags.USER_BODY)
-                .alpha(if (showPending) MessageSpec.PENDING_OPACITY else 1f),
-            horizontalAlignment = alignment,
-        ) {
+        val shown: @Composable () -> Unit = {
             when (val display = row.display) {
                 is UserDisplay.Text -> Bubble(display.blocks, MessageSpec.bubbleMarginBottom, foot = true)
                 is UserDisplay.Goal -> {
@@ -345,7 +336,7 @@ fun UserMessage(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(Ionicon.LocateOutline, MessageSpec.goalIcon, chat.agentEventText)
-                        Text(stringResource(R.string.message_sent_as_goal), style = MessageSpec.goalText, color = chat.agentEventText)
+                        DisableSelection { Text(stringResource(R.string.message_sent_as_goal), style = MessageSpec.goalText, color = chat.agentEventText) }
                     }
                 }
                 is UserDisplay.Command -> {
@@ -365,6 +356,21 @@ fun UserMessage(
                     }
                 }
             }
+        }
+        val held = Modifier
+            .testTag(MessageTags.USER_BODY)
+            .alpha(if (showPending) MessageSpec.PENDING_OPACITY else 1f)
+        if (lift == null && menuActions.isEmpty()) {
+            MessageSelection { Column(held, horizontalAlignment = alignment) { shown() } }
+        } else {
+            LongPressCopyable(
+                text = copyText,
+                lift = lift,
+                selectable = selectable,
+                actions = menuActions,
+                modifier = held,
+                horizontalAlignment = alignment,
+            ) { shown() }
         }
         attachments?.invoke()
         val failed = row.failedLocalId
@@ -452,7 +458,7 @@ private fun rememberPendingStatusVisible(pending: Boolean, queuedWhileBusy: Bool
  */
 @Composable
 fun AgentMessage(row: ChatRow.AgentText, callbacks: MessageCallbacks, modifier: Modifier = Modifier, reveal: TextReveal? = null) {
-    // Held, it lifts over the chat on a card (iOS 8c2a92172), where Select puts handles on its words.
+    // Its words select in place, unless the chat lifts its messages on a card (iOS 8c2a92172).
     val lift = rememberLiftSource(row.key)
     val haptics = LocalHapticFeedback.current
     // The reveal's height is a node of its own, so a frame of it measures that node alone.
@@ -487,7 +493,7 @@ fun AgentMessage(row: ChatRow.AgentText, callbacks: MessageCallbacks, modifier: 
                 if (lift != null) {
                     MarkdownView(row.blocks, modifier = Modifier.fillMaxWidth(), onOptionPress = callbacks.onOptionPress)
                 } else {
-                    SelectionContainer {
+                    MessageSelection {
                         MarkdownView(row.blocks, modifier = Modifier.fillMaxWidth(), onOptionPress = callbacks.onOptionPress)
                     }
                 }

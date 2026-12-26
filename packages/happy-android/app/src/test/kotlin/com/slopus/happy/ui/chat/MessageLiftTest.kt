@@ -18,23 +18,16 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.slopus.happy.chat.ChatMessage
-import com.slopus.happy.chat.ChatReduction
-import com.slopus.happy.chat.ChatRow
-import com.slopus.happy.chat.ChatSessionInfo
-import com.slopus.happy.chat.ChatSnapshot
-import com.slopus.happy.chat.ChatState
-import com.slopus.happy.chat.MessageDelivery
 import com.slopus.happy.chat.markdown.parseMarkdown
 import com.slopus.happy.conversation.AgentInfo
 import com.slopus.happy.conversation.ConversationRow
 import com.slopus.happy.conversation.ConversationState
 import com.slopus.happy.conversation.Delivery
 import com.slopus.happy.conversation.Problem
-import com.slopus.happy.data.SessionRecord
 import com.slopus.happy.ui.PHONE
 import com.slopus.happy.ui.assertDp
 import com.slopus.happy.ui.bounds
+import com.slopus.happy.ui.conversation.ConversationComposerTags
 import com.slopus.happy.ui.conversation.ConversationScreen
 import com.slopus.happy.ui.conversation.ConversationScreenActions
 import com.slopus.happy.ui.node
@@ -52,7 +45,8 @@ import java.io.File
 /**
  * Holding a message lifts it over the dimmed chat with Copy and Select
  * (iOS 8c2a92172; Telegram's extracted context menu): a person's bubble as
- * itself, an answer on a card, in both chats.
+ * itself, an answer on a card. Only in the agent chat: a session's chat
+ * selects in place ([MessageSelectionTest]).
  */
 @RunWith(AndroidJUnit4::class)
 @Config(qualifiers = PHONE)
@@ -61,23 +55,12 @@ class MessageLiftTest {
     @get:Rule
     val rule = createComposeRule()
 
-    private val session = ChatSessionInfo.from(
-        SessionRecord("s", 0, 0, 1, true, 0, """{"path":"/home/me/app","host":"devbox","homeDir":"/home/me","os":"linux"}""", 1, null, 1, "", null),
-    )
+    private fun user(text: String) = ConversationRow.User("u:user", "u", text, parseMarkdown(text), emptyList(), Delivery.Sent, createdAt = 1_700_000_000_000)
 
-    private fun user(text: String) =
-        (ChatReduction.buildRow(ChatMessage.UserText("u", "l", 0, text), isClaudeFlavor = false) as ChatRow.User)
-            .copy(delivery = MessageDelivery.Accepted, time = 1_700_000_000_000)
+    private fun state(rows: List<ConversationRow>) = ConversationState(created = true, loaded = true, rows = rows, agent = agent)
 
-    private fun showRelay(rows: List<ChatRow>) {
-        rule.setHappyContent {
-            ChatScreen(
-                state = ChatState(ChatSnapshot(rows, loaded = true), session, sessionLoaded = true, online = true),
-                draft = "",
-                bubbleColor = "gray",
-                actions = ChatScreenActions(),
-            )
-        }
+    private fun show(rows: List<ConversationRow>) {
+        rule.setHappyContent { ConversationScreen(state(rows), ConversationScreenActions()) }
         rule.waitForIdle()
     }
 
@@ -104,7 +87,7 @@ class MessageLiftTest {
 
     @Test
     fun holdingABubbleLiftsItWithItsMenuSevenUnderItsTrailingEdge() {
-        showRelay(listOf(user("Hello there")))
+        show(listOf(user("Hello there")))
         val bubble = rule.node(MessageTags.USER_BODY).bounds
         rule.node(MessageTags.USER_BODY).performTouchInput { longClick() }
         rule.waitForIdle()
@@ -114,7 +97,7 @@ class MessageLiftTest {
         // The composer stays clear: a bubble resting on it rises just enough for its menu to keep 10 above.
         assertEquals("as it rested, across", bubble.left to bubble.right, message.left to message.right)
         assertDp("as tall as it rested", bubble.bottom - bubble.top, message.bottom - message.top)
-        assertDp("its menu 10 above the composer", 10, rule.node(ChatScreenTags.DOCK).bounds.top - menu.bottom)
+        assertDp("its menu 10 above the composer", 10, rule.node(ConversationComposerTags.COMPOSER).bounds.top - menu.bottom)
         assertTrue("the lifted bubble draws its words", inked(rule.node(MessageLiftTags.MESSAGE).captureToImage().asAndroidBitmap()) > 50)
         assertDp("the menu 7 under it", 7, menu.top - message.bottom)
         assertDp("leaning 7 in from its trailing edge", 7, message.right - menu.right)
@@ -132,12 +115,7 @@ class MessageLiftTest {
         // A tablet's chat sits beside the list: the lift is drawn in the pane, the source measured in the window.
         rule.setHappyContent {
             Box(Modifier.padding(start = 120.dp, top = 40.dp)) {
-                ChatScreen(
-                    state = ChatState(ChatSnapshot(listOf(user("Hello there")), loaded = true), session, sessionLoaded = true, online = true),
-                    draft = "",
-                    bubbleColor = "gray",
-                    actions = ChatScreenActions(),
-                )
+                ConversationScreen(state(listOf(user("Hello there"))), ConversationScreenActions())
             }
         }
         rule.waitForIdle()
@@ -146,12 +124,12 @@ class MessageLiftTest {
         rule.waitForIdle()
         val message = rule.node(MessageLiftTags.MESSAGE).bounds
         assertEquals("over where it rested, across", bubble.left to bubble.right, message.left to message.right)
-        assertDp("its menu 10 above the pane's composer", 10, rule.node(ChatScreenTags.DOCK).bounds.top - rule.node(MessageLiftTags.MENU).bounds.bottom)
+        assertDp("its menu 10 above the pane's composer", 10, rule.node(ConversationComposerTags.COMPOSER).bounds.top - rule.node(MessageLiftTags.MENU).bounds.bottom)
     }
 
     @Test
     fun aTapOutsidePutsItBack() {
-        showRelay(listOf(user("Hello there")))
+        show(listOf(user("Hello there")))
         rule.node(MessageTags.USER_BODY).performTouchInput { longClick() }
         rule.waitForIdle()
         rule.mainClock.autoAdvance = false
@@ -166,7 +144,7 @@ class MessageLiftTest {
 
     @Test
     fun selectLaysTheWordsOutAgainAllSelected() {
-        showRelay(listOf(user("Hello there")))
+        show(listOf(user("Hello there")))
         rule.node(MessageTags.USER_BODY).performTouchInput { longClick() }
         rule.waitForIdle()
         rule.node(MessageLiftTags.SELECT).performClick()
@@ -183,7 +161,7 @@ class MessageLiftTest {
 
     @Test
     fun clearingTheSelectionKeepsTheWordsUpUntilSomethingIsCopied() {
-        showRelay(listOf(user("Hello there")))
+        show(listOf(user("Hello there")))
         rule.node(MessageTags.USER_BODY).performTouchInput { longClick() }
         rule.waitForIdle()
         rule.node(MessageLiftTags.SELECT).performClick()
@@ -199,24 +177,6 @@ class MessageLiftTest {
         rule.mainClock.advanceTimeBy(300)
         rule.waitForIdle()
         assertTrue("put back once copied", !lifted())
-    }
-
-    @Test
-    fun anAnswerLiftsOnACard() {
-        val answer = ChatReduction.buildRow(ChatMessage.AgentText("a", 2, "The redirect loops because the cookie is never written."), true)!!
-        showRelay(listOf(answer, user("Why does it loop?")))
-        val row = rule.node(MessageTags.AGENT).bounds
-        rule.node(MessageTags.AGENT).performTouchInput { longClick() }
-        rule.waitForIdle()
-        shot("lift-answer")
-        val message = rule.node(MessageLiftTags.MESSAGE).bounds
-        val menu = rule.node(MessageLiftTags.MENU).bounds
-        assertDp("a full-width answer's menu keeps 12 from the screen's side", 12, menu.left)
-        assertTrue("lifted around the answer's words", message.bottom - message.top >= row.bottom - row.top)
-        assertTrue("the card draws the answer's words", inked(rule.node(MessageLiftTags.MESSAGE).captureToImage().asAndroidBitmap()) > 50)
-        rule.node(MessageLiftTags.COPY).performClick()
-        rule.waitForIdle()
-        assertEquals("The redirect loops because the cookie is never written.", clipboard.primaryClip?.getItemAt(0)?.text?.toString())
     }
 
     @Test
@@ -283,16 +243,6 @@ class MessageLiftTest {
     }
 
     @Test
-    fun aLongAnswerHeldMidwayLiftsWithoutSweepingIn() {
-        // Its top thousands of dp above the screen: cut to the room, the card shows the words that were there, from there.
-        val answer = ChatReduction.buildRow(ChatMessage.AgentText("a", 2, longAnswer), true)!!
-        showRelay(listOf(answer, user("Why?")))
-        assertTrue("the answer runs far above the screen", rule.node(MessageTags.AGENT).bounds.top < (-1000).dp)
-        val (tops, settled) = liftTops()
-        assertTrue("the held words stay put as they lift: $tops, settled at $settled", tops.all { kotlin.math.abs(it - settled) < 1f })
-    }
-
-    @Test
     fun aLongAgentAnswerHeldMidwayLiftsWithoutSweepingIn() {
         val rows = listOf(ConversationRow.Text("m:0", longAnswer, parseMarkdown(longAnswer)))
         rule.setHappyContent { ConversationScreen(ConversationState(created = true, loaded = true, rows = rows, agent = agent), ConversationScreenActions()) }
@@ -328,7 +278,7 @@ class MessageLiftTest {
         rule.waitForIdle()
         rule.mainClock.advanceTimeBy(1_000)
         rule.waitForIdle()
-        return Triple(before, rule.onRoot().captureToImage().asAndroidBitmap(), rule.node(com.slopus.happy.ui.conversation.ConversationComposerTags.COMPOSER).bounds)
+        return Triple(before, rule.onRoot().captureToImage().asAndroidBitmap(), rule.node(ConversationComposerTags.COMPOSER).bounds)
     }
 
     @Test

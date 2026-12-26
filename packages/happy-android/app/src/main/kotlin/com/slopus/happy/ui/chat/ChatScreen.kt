@@ -299,15 +299,16 @@ fun ChatScreen(
     glass.travel = keyboard.travel
     // A message sent at the newest end flies from the composer to its row, over everything (SendFlight).
     val flight = remember(session?.id) { SendFlight() }
-    // A held message lifts over the chat, blurred and veiled behind it above the composer (iOS 8c2a92172).
-    val lift = remember(session?.id) { MessageLift() }
-    val blur = with(LocalDensity.current) { MessageLiftSpec.blur.toPx() }
+    // Holding a message's words selects them in place, as anywhere on Android (fork; upstream lifts the message).
+    val selection = remember(session?.id) { ChatSelection() }
+    SelectionBackHandler(selection)
     Box(modifier.fillMaxSize()) {
-        CompositionLocalProvider(LocalSendFlight provides flight, LocalMessageLift provides lift) {
+        CompositionLocalProvider(LocalSendFlight provides flight, LocalChatSelection provides selection) {
             GlassBarLayout(
                 modifier = Modifier
                     .testTag(ChatScreenTags.SCREEN)
                     .fillMaxSize()
+                    .tapClearsSelection(selection)
                     .background(colors.surface),
                 ground = colors.surface,
                 source = glass,
@@ -316,7 +317,7 @@ fun ChatScreen(
                 // A chat being started has no glass: its new work's picture slides up under Back still seen (Kirill).
                 clear = session == null && pending != null,
                 bar = {
-                    Column(Modifier.liftBackdrop(lift, blur)) {
+                    Column {
                         // An empty chat's header is Back alone; its name and actions fade in with the first send (iOS 323fb2e9f).
                         val headerShown = session != null || pending?.headerShown != false
                         Header(
@@ -368,11 +369,10 @@ fun ChatScreen(
                             .onPlaced { list[0] = it },
                     ) {
                         // The list runs under the bar and the floating dock; anything else keeps to the room between them.
-                        // The chat blurs behind a held message; the composer stays sharp ([liftClear]).
                         // A chat being started holds still where the keyboard would leave it, up or not, so the
                         // keyboard coming or going never moves what it asks.
                         val holdsStill = session == null && pending != null
-                        Box(Modifier.fillMaxSize().then(if (holdsStill) Modifier.reservingKeyboard(keyboard) else Modifier).liftBackdrop(lift, blur).padding(top = if (showsList) 0.dp else top - GlassSpec.feather, bottom = if (showsList) 0.dp else dockInset)) {
+                        Box(Modifier.fillMaxSize().then(if (holdsStill) Modifier.reservingKeyboard(keyboard) else Modifier).padding(top = if (showsList) 0.dp else top - GlassSpec.feather, bottom = if (showsList) 0.dp else dockInset)) {
                             when {
                                 session == null && pending != null -> pending.placeholder()
                                 !state.sessionLoaded -> Spinner(Modifier.align(Alignment.Center).testTag(ChatScreenTags.LOADING))
@@ -424,17 +424,15 @@ fun ChatScreen(
                                 Modifier
                                     .align(Alignment.BottomCenter)
                                     .onSizeChanged { dockHeight = it.height }
-                                    .liftClear(lift)
                                     .windowInsetsPadding(WindowInsets.navigationBars),
                                 Modifier,
                             )
                         }
                     }
-                    if (!docked) dock(Modifier.liftClear(lift), Modifier.windowInsetsPadding(WindowInsets.navigationBars))
+                    if (!docked) dock(Modifier, Modifier.windowInsetsPadding(WindowInsets.navigationBars))
                 }
             }
         }
         SendFlightOverlay(flight, bubble, remember(colors) { ProsePalette.of(colors) })
-        CompositionLocalProvider(LocalMessageLift provides null) { MessageLiftOverlay(lift) }
     }
 }

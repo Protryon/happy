@@ -2,6 +2,9 @@ package com.slopus.happy.ui.chat
 
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.compose.material3.Text
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performClick
@@ -14,9 +17,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
 import androidx.compose.ui.unit.width
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.slopus.happy.chat.ChatMessage
-import com.slopus.happy.chat.ChatReduction
-import com.slopus.happy.chat.ChatRow
 import com.slopus.happy.ui.PHONE
 import com.slopus.happy.ui.assertBox
 import com.slopus.happy.ui.bounds
@@ -37,15 +37,10 @@ class CopyMenuLayoutTest {
     @get:Rule
     val rule = createComposeRule()
 
-    private val gray = userMessageBubblePalette("gray", dark = false)
-
-    private fun userRow(text: String) =
-        ChatReduction.buildRow(ChatMessage.UserText("u", "l", 0, text), isClaudeFlavor = false) as ChatRow.User
-
     // AnimatedPopup: in over 190 ms, out over 140 ms; still drawn while it fades out.
     @Test
     fun theMenuFadesInAndOut() {
-        rule.setHappyContent { UserMessage(userRow("Hello there"), gray, MessageCallbacks()) }
+        rule.setHappyContent { LongPressCopyable("Hello there", Modifier.testTag(MessageTags.USER_BODY)) { Text("Hello there") } }
         rule.node(MessageTags.USER_BODY).performTouchInput { longClick() }
         rule.waitForIdle()
         rule.mainClock.autoAdvance = false
@@ -61,7 +56,7 @@ class CopyMenuLayoutTest {
     // Long press opens the menu rather than copying; Copy copies and closes it.
     @Test
     fun longPressOffersCopy() {
-        rule.setHappyContent { UserMessage(userRow("Hello there"), gray, MessageCallbacks()) }
+        rule.setHappyContent { LongPressCopyable("Hello there", Modifier.testTag(MessageTags.USER_BODY)) { Text("Hello there") } }
         rule.node(CopyMenuTags.MENU).assertDoesNotExist()
         rule.node(MessageTags.USER_BODY).performTouchInput { longClick() }
         rule.waitForIdle()

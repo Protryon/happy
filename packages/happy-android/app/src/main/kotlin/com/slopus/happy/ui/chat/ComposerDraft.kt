@@ -17,8 +17,11 @@ import kotlinx.coroutines.launch
  * The composer's text (useDraft.ts): typed here at once, written to the
  * session's composer mirror in order behind it, and replaced when the
  * mirror changes for another reason (a Happy Agent draft edited on another
- * device, cleared by a send). The mirror's echo of this device's own
- * writes never moves the text back.
+ * device, cleared by a send). The mirror never moves the text back to
+ * something typed here earlier: while a write is on its way the mirror is
+ * behind it, whatever it says, and once the last one is in it holds the text
+ * itself. (It speaks up for more than drafts: a new mode, say, comes with
+ * whatever draft it had by then.)
  */
 @Stable
 class ComposerDraft internal constructor(initial: String = "") {
@@ -29,12 +32,21 @@ class ComposerDraft internal constructor(initial: String = "") {
     private val written = ArrayDeque<String>()
     internal val writes = Channel<String>(Channel.UNLIMITED)
 
+    /** Writes sent and not yet in the mirror. */
+    private var unwritten = 0
+
     fun set(value: String) {
         if (value == text) return
         text = value
         written.addLast(value)
         while (written.size > MAX_IN_FLIGHT) written.removeFirst()
+        unwritten++
         writes.trySend(value)
+    }
+
+    /** One of [writes] is in the mirror. */
+    internal fun onWritten() {
+        unwritten--
     }
 
     internal fun onMirror(remote: String) {
@@ -43,6 +55,7 @@ class ComposerDraft internal constructor(initial: String = "") {
             repeat(echo + 1) { written.removeFirst() }
             return
         }
+        if (unwritten > 0) return
         text = remote
     }
 
@@ -60,7 +73,13 @@ fun rememberComposerDraft(mirror: Flow<ComposerMirror>?, initial: String = "", o
     val write by rememberUpdatedState(onWrite)
     val draft = remember(mirror) { ComposerDraft(initial) }
     LaunchedEffect(draft) {
-        for (text in draft.writes) write(text)
+        for (text in draft.writes) {
+            try {
+                write(text)
+            } finally {
+                draft.onWritten()
+            }
+        }
     }
     com.slopus.happy.ui.components.StartedEffect(draft) {
         mirror?.collect { draft.onMirror(it.draft.orEmpty()) }
