@@ -2,10 +2,10 @@ import { InvalidateSync } from "@/utils/sync";
 import { RawJSONLines, RawJSONLinesSchema } from "../types";
 import { parseClaudeGoalStatusTranscriptEvent, type ClaudeGoalStatusTranscriptEvent } from "../claudeGoalStatus";
 import { join } from "node:path";
-import { readFile } from "node:fs/promises";
 import { logger } from "@/ui/logger";
 import { startFileWatcher } from "@/modules/watcher/startFileWatcher";
 import { getProjectPath } from "./path";
+import { TranscriptTail } from "./transcriptTail";
 
 /**
  * Known internal Claude Code event types that should be silently skipped.
@@ -51,14 +51,36 @@ export async function createSessionScanner(opts: {
     // up, so do not keep re-creating it on every sync. A merely absent file is
     // watched through its parent directory and never enters this set.
     let deadSessions = new Set<string>();
+    // How far each session's transcript has been read. Kept for good: a
+    // session can be written to again long after another took over.
+    let tails = new Map<string, TranscriptTail>();
+
+    const tailOf = (sessionId: string): TranscriptTail => {
+        let tail = tails.get(sessionId);
+        if (!tail) {
+            tail = new TranscriptTail(join(projectDir, `${sessionId}.jsonl`));
+            tails.set(sessionId, tail);
+        }
+        return tail;
+    };
+
+    /** Marks what a transcript holds now as processed; the next sync goes on from there. */
+    const markExisting = async (sessionId: string): Promise<number> => {
+        // A tail of its own, taken over only when done: a sync may be reading the shared one.
+        const tail = new TranscriptTail(join(projectDir, `${sessionId}.jsonl`));
+        let count = 0;
+        await readNewEntries(tail, sessionId, (entry) => {
+            processedEntryKeys.add(entry.key);
+            count++;
+        });
+        tails.set(sessionId, tail);
+        return count;
+    };
 
     // Mark existing entries as processed and start watching the initial session
     if (opts.sessionId) {
-        let entries = await readSessionEntries(projectDir, opts.sessionId);
-        logger.debug(`[SESSION_SCANNER] Marking ${entries.length} existing entries as processed from session ${opts.sessionId}`);
-        for (let entry of entries) {
-            processedEntryKeys.add(entry.key);
-        }
+        const count = await markExisting(opts.sessionId);
+        logger.debug(`[SESSION_SCANNER] Marked ${count} existing entries as processed from session ${opts.sessionId}`);
         // IMPORTANT: Also start watching the initial session file because Claude Code
         // may continue writing to it even after creating a new session with --resume
         // (agent tasks and other updates can still write to the original session file)
@@ -88,14 +110,15 @@ export async function createSessionScanner(opts: {
 
         // Process sessions
         for (let session of sessions) {
-            const sessionEntries = await readSessionEntries(projectDir, session);
+            let found = 0;
             let skipped = 0;
             let sentMessages = 0;
             let sentTranscriptEvents = 0;
-            for (let entry of sessionEntries) {
+            await readNewEntries(tailOf(session), session, (entry) => {
+                found++;
                 if (processedEntryKeys.has(entry.key)) {
                     skipped++;
-                    continue;
+                    return;
                 }
                 processedEntryKeys.add(entry.key);
                 if (entry.kind === 'message') {
@@ -107,9 +130,9 @@ export async function createSessionScanner(opts: {
                     opts.onTranscriptEvent?.(entry.event);
                     sentTranscriptEvents++;
                 }
-            }
-            if (sessionEntries.length > 0) {
-                logger.debug(`[SESSION_SCANNER] Session ${session}: found=${sessionEntries.length}, skipped=${skipped}, sentMessages=${sentMessages}, sentTranscriptEvents=${sentTranscriptEvents}`);
+            });
+            if (found > 0) {
+                logger.debug(`[SESSION_SCANNER] Session ${session}: new=${found}, skipped=${skipped}, sentMessages=${sentMessages}, sentTranscriptEvents=${sentTranscriptEvents}`);
             }
         }
 
@@ -196,11 +219,8 @@ export async function createSessionScanner(opts: {
             // file as fresh user prompts. Without this, every previous
             // user message re-appears in the chat after reconnect.
             if (options?.treatExistingAsProcessed) {
-                const existing = await readSessionEntries(projectDir, sessionId);
-                logger.debug(`[SESSION_SCANNER] Pre-marking ${existing.length} existing entries as processed for new session ${sessionId}`);
-                for (const entry of existing) {
-                    processedEntryKeys.add(entry.key);
-                }
+                const count = await markExisting(sessionId);
+                logger.debug(`[SESSION_SCANNER] Pre-marked ${count} existing entries as processed for new session ${sessionId}`);
             }
             if (currentSessionId) {
                 pendingSessions.add(currentSessionId);
@@ -238,59 +258,57 @@ function transcriptEventKey(event: ScannerTranscriptEvent): string {
 }
 
 /**
- * Read and parse session log file
- * Returns only valid conversation messages and recognized side-channel events,
- * silently skipping internal events.
+ * Hands the entries added to a session's transcript since [tail]'s last read
+ * to [onEntry]: only valid conversation messages and recognized side-channel
+ * events, silently skipping internal events. An error thrown by [onEntry]
+ * stops the read and is thrown on.
  */
-async function readSessionEntries(projectDir: string, sessionId: string): Promise<SessionLogEntry[]> {
-    const expectedSessionFile = join(projectDir, `${sessionId}.jsonl`);
-    logger.debug(`[SESSION_SCANNER] Reading session file: ${expectedSessionFile}`);
-    let file: string;
+async function readNewEntries(tail: TranscriptTail, sessionId: string, onEntry: (entry: SessionLogEntry) => void): Promise<void> {
+    let failed: { error: unknown } | null = null;
     try {
-        file = await readFile(expectedSessionFile, 'utf-8');
+        await tail.read((line) => {
+            const entry = parseEntry(line);
+            if (!entry) return;
+            try {
+                onEntry(entry);
+            } catch (error) {
+                failed = { error };
+                throw error;
+            }
+        });
     } catch (error) {
-        logger.debug(`[SESSION_SCANNER] Session file not found: ${expectedSessionFile}`);
-        return [];
+        if (failed) throw error;
+        // Not there yet, or not readable now: nothing new.
+        logger.debug(`[SESSION_SCANNER] Session file of ${sessionId} not read: ${error}`);
     }
-    let lines = file.split('\n');
-    let entries: SessionLogEntry[] = [];
-    for (let l of lines) {
-        try {
-            if (l.trim() === '') {
-                continue;
-            }
-            let message = JSON.parse(l);
-            
-            // Silently skip known internal Claude Code events
-            // These are state/tracking events, not conversation messages
-            if (message.type && INTERNAL_CLAUDE_EVENT_TYPES.has(message.type)) {
-                continue;
-            }
+}
 
-            const transcriptEvent = parseClaudeGoalStatusTranscriptEvent(message);
-            if (transcriptEvent) {
-                entries.push({
-                    kind: 'transcript-event',
-                    key: transcriptEventKey(transcriptEvent),
-                    event: transcriptEvent,
-                });
-                continue;
-            }
-            
-            let parsed = RawJSONLinesSchema.safeParse(message);
-            if (!parsed.success) {
-                // Unknown message types are silently skipped
-                continue;
-            }
-            entries.push({
-                kind: 'message',
-                key: messageKey(parsed.data),
-                message: parsed.data,
-            });
-        } catch (e) {
-            logger.debug(`[SESSION_SCANNER] Error processing message: ${e}`);
-            continue;
+function parseEntry(line: string): SessionLogEntry | null {
+    try {
+        if (line.trim() === '') {
+            return null;
         }
+        let message = JSON.parse(line);
+
+        // Silently skip known internal Claude Code events
+        // These are state/tracking events, not conversation messages
+        if (message.type && INTERNAL_CLAUDE_EVENT_TYPES.has(message.type)) {
+            return null;
+        }
+
+        const transcriptEvent = parseClaudeGoalStatusTranscriptEvent(message);
+        if (transcriptEvent) {
+            return { kind: 'transcript-event', key: transcriptEventKey(transcriptEvent), event: transcriptEvent };
+        }
+
+        let parsed = RawJSONLinesSchema.safeParse(message);
+        if (!parsed.success) {
+            // Unknown message types are silently skipped
+            return null;
+        }
+        return { kind: 'message', key: messageKey(parsed.data), message: parsed.data };
+    } catch (e) {
+        logger.debug(`[SESSION_SCANNER] Error processing message: ${e}`);
+        return null;
     }
-    return entries;
 }
