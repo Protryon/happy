@@ -4,6 +4,7 @@ import com.slopus.happy.crypto.PayloadCipher
 import com.slopus.happy.data.HappyStore
 import com.slopus.happy.data.MessageHistory
 import com.slopus.happy.data.MessageRecord
+import com.slopus.happy.data.StoredJson
 import com.slopus.happy.net.HttpStatusException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -106,19 +107,29 @@ class MessageSync(
         sessionId: String,
         window: MutableStateFlow<Window>,
         history: MessageHistory? = store.messageHistory(sessionId),
+        reader: MessageWindowReader? = null,
     ): Long? {
         if (history == null) return null
         val current = window.value
         val start = current.start
         if (start != null && start >= history.oldestSeq) {
             if (!current.following || history.newestSeq <= current.keepThrough) return start
-            if (history.newestSeq - start < WINDOW_SIZE * 2) return start
+            if (history.newestSeq - start < WINDOW_SIZE * 2) {
+                // An old window can still be current after a burst of hundreds of
+                // large outputs. Check lengths before copying them into Kotlin.
+                // Normal live appends are small enough to check after the read.
+                if (reader == null) return start
+                val unread = history.newestSeq - maxOf(start - 1, reader.newestSeq ?: 0)
+                if (unread * StoredJson.MAX_READ_BYTES <= WINDOW_BYTES) return start
+                val fits = store.windowStartSeq(sessionId, WINDOW_SIZE * 2, WINDOW_BYTES * 2, beforeSeq = history.newestSeq + 1)
+                if (fits == null || fits <= start) return start
+            }
         }
-        return moveToLatest(sessionId, window, current)
+        return moveToLatest(sessionId, window, current, history.newestSeq)
     }
 
-    private fun moveToLatest(sessionId: String, window: MutableStateFlow<Window>, current: Window): Long? {
-        val newest = store.windowStartSeq(sessionId, WINDOW_SIZE, WINDOW_BYTES)
+    private fun moveToLatest(sessionId: String, window: MutableStateFlow<Window>, current: Window, through: Long): Long? {
+        val newest = store.windowStartSeq(sessionId, WINDOW_SIZE, WINDOW_BYTES, beforeSeq = through + 1)
         window.compareAndSet(current, current.copy(start = newest, keepThrough = 0))
         return window.value.start
     }
@@ -158,9 +169,12 @@ class MessageSync(
         return flow {
             val reader = MessageWindowReader(store, sessionId)
             emitAll(
-                combine(store.messageChanges(sessionId), window) { _, _ -> windowStart(sessionId, window) }
-                    .mapNotNull { start ->
-                        val rows = reader.read(start) ?: return@mapNotNull null
+                combine(store.messageChanges(sessionId), window) { _, _ -> store.messageHistory(sessionId) }
+                    .mapNotNull { history ->
+                        val start = windowStart(sessionId, window, history, reader)
+                        // A page committed during the measurement belongs to the next read.
+                        val through = history?.newestSeq ?: 0L
+                        val rows = reader.read(start, through) ?: return@mapNotNull null
                         val current = window.value
                         // Large tool outputs can exhaust the budget before the row limit.
                         // String length is a cheap lower bound on the UTF-8 byte count.
@@ -168,7 +182,7 @@ class MessageSync(
                             rows.last().seq > current.keepThrough &&
                             rows.sumOf { it.contentJson?.length?.toLong() ?: 0L } > WINDOW_BYTES * 2
                         ) {
-                            reader.read(moveToLatest(sessionId, window, current)) ?: rows
+                            reader.read(moveToLatest(sessionId, window, current, through), through) ?: rows
                         } else rows
                     },
             )
@@ -317,11 +331,13 @@ class MessageSync(
                 var afterSeq = store.messagesSeq(sessionId)
                 val largeGap = session.seq - afterSeq > FORWARD_PAGE_SIZE
                 if (largeGap && catchUpFromNewest(sessionId, session.seq, cipher)) return@withContext
+                val probeAt = afterSeq + FORWARD_PAGE_SIZE
                 while (true) {
                     val page = api.messagesAfter(sessionId, afterSeq, FORWARD_PAGE_SIZE)
                     val maxSeq = page.messages.maxOfOrNull { it.seq } ?: afterSeq
-                    // A reconnect can outrun the session listing. Check the first page in that case.
-                    if (!largeGap && page.hasMore && afterSeq == history.newestSeq &&
+                    // Probe a stale listing once, when the gap crosses 500 seqs.
+                    // Byte-limited pages can report hasMore much earlier.
+                    if (!largeGap && page.hasMore && afterSeq < probeAt && maxSeq >= probeAt &&
                         catchUpFromNewest(sessionId, maxOf(session.seq, maxSeq), cipher)
                     ) return@withContext
                     val forward = page.messages.map { decoder.message(sessionId, it, cipher) }
@@ -496,7 +512,9 @@ internal class MessageWindowReader(private val store: HappyStore, private val se
     private var rows = ArrayList<MessageRecord>()
     private var emitted = false
 
-    fun read(windowStart: Long?): List<MessageRecord>? {
+    val newestSeq: Long? get() = rows.lastOrNull()?.seq
+
+    fun read(windowStart: Long?, throughSeq: Long = Long.MAX_VALUE): List<MessageRecord>? {
         // Before any query: a write committed while this reads is journaled after it.
         val writes = store.messageWritesSince(sessionId, mark)
         mark = writes.mark
@@ -510,7 +528,7 @@ internal class MessageWindowReader(private val store: HappyStore, private val se
         }
         val previous = start
         if (writes.everything || previous == null || windowStart > previous) {
-            rows = ArrayList(store.messagesFrom(sessionId, windowStart))
+            rows = ArrayList(store.messagesFrom(sessionId, windowStart, throughSeq))
             start = windowStart
             emitted = true
             return rows.toList()
@@ -540,7 +558,7 @@ internal class MessageWindowReader(private val store: HappyStore, private val se
                 }
             }
         }
-        val newer = store.messagesFrom(sessionId, lastSeq + 1)
+        val newer = store.messagesFrom(sessionId, lastSeq + 1, throughSeq)
         if (newer.isNotEmpty()) {
             rows.addAll(newer)
             changed = true

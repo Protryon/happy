@@ -11,6 +11,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import okio.BufferedSource
 import java.io.IOException
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -40,11 +41,24 @@ class HappyHttp(
         response: KSerializer<T>,
         token: String? = null,
         query: Map<String, String> = emptyMap(),
-    ): T {
+    ): T = HappyJson.decodeFromString(response, execute(getRequest(path, token, query)))
+
+    /** The reader may stop early. Closing the response also releases any unread part of the body. */
+    internal suspend fun <T> getStream(
+        path: String,
+        token: String?,
+        query: Map<String, String>,
+        read: (BufferedSource) -> T,
+    ): T = client.newCall(getRequest(path, token, query)).await().use { response ->
+        if (!response.isSuccessful) throw HttpStatusException(response.code, response.peekBody(64 * 1024L).string())
+        read(response.body.source())
+    }
+
+    private fun getRequest(path: String, token: String?, query: Map<String, String>): Request {
         val url = (serverUrl() + path).toHttpUrl().newBuilder().apply {
             query.forEach { (key, value) -> addQueryParameter(key, value) }
         }.build()
-        return HappyJson.decodeFromString(response, execute(request(token).url(url).get().build()))
+        return request(token).url(url).get().build()
     }
 
     suspend fun <B, T> post(

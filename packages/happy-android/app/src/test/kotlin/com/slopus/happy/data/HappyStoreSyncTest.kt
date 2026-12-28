@@ -111,6 +111,18 @@ class HappyStoreSyncTest {
     }
 
     @Test
+    fun cachedWindowCountsUtf8BytesFromTheNewestMessageAndStaysWithinTheRun() {
+        store.upsertSessions(listOf(session()))
+        store.insertMessages("s", listOf(message(1)))
+        val rows = (860_001L..860_005L).map { message(it).copy(contentJson = "一") }
+        store.applyNewestPage("s", rows, hasOlder = true)
+        assertEquals(rows.takeLast(2), store.messages("s", limit = 200, maxBytes = 8))
+        assertEquals(rows.takeLast(1), store.messages("s", limit = 200, maxBytes = 1))
+        assertEquals(rows.takeLast(3), store.messages("s", limit = 3, maxBytes = 100))
+        assertEquals(rows, store.messages("s", limit = 200, maxBytes = 100))
+    }
+
+    @Test
     fun olderPagesExtendTheRunBackwards() {
         store.upsertSessions(listOf(session()))
         store.applyNewestPage("s", listOf(message(9), message(10)), hasOlder = true)

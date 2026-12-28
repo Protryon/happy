@@ -43,6 +43,15 @@ class MessageWindowReaderTest {
     private fun whole(from: Long) = store.messagesFrom("s", from)
 
     @Test
+    fun anAppendAfterTheWindowWasMeasuredWaitsForTheNextRead() {
+        val reader = MessageWindowReader(store, "s")
+        assertEquals((41L..48L).toList(), reader.read(41, throughSeq = 48)!!.map { it.seq })
+        store.insertLiveMessage("s", message(51))
+        assertEquals((41L..50L).toList(), reader.read(41, throughSeq = 50)!!.map { it.seq })
+        assertEquals(whole(41), reader.read(41, throughSeq = 51))
+    }
+
+    @Test
     fun readsTheWindowOnceThenOnlyWhatChanged() {
         val reader = MessageWindowReader(store, "s")
         assertEquals(whole(31), reader.read(31))

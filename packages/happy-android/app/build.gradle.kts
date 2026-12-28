@@ -541,6 +541,7 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.okhttp)
+    implementation(libs.moshi)
     implementation(project(":elevenlabs"))
 
     // QR codes (AGENTS.md "QR codes"): our own CameraX scanner reads them with

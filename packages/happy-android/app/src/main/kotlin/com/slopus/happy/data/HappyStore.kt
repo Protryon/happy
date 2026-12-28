@@ -507,8 +507,7 @@ class HappyStore(@Volatile private var helper: SQLiteOpenHelper) {
         val bound = (beforeSeq ?: Long.MAX_VALUE).toString()
         // A row too long to read back (see bounded) is shown as nothing, so it costs nothing.
         return query(
-            "SELECT seq, CASE WHEN length(CAST(content AS BLOB)) <= ${StoredJson.MAX_READ_BYTES} " +
-                "THEN length(CAST(content AS BLOB)) ELSE 0 END " +
+            "SELECT seq, $MESSAGE_BYTES " +
                 "FROM messages WHERE $CURRENT_RUN AND seq < ? ORDER BY seq DESC LIMIT ?",
             arrayOf(sessionId, sessionId, bound, count.coerceAtLeast(1).toString()),
         ) { c ->
@@ -523,11 +522,11 @@ class HappyStore(@Volatile private var helper: SQLiteOpenHelper) {
         }
     }
 
-    /** A session's messages from [fromSeq] on, oldest first. */
-    fun messagesFrom(sessionId: String, fromSeq: Long): List<MessageRecord> =
+    /** A session's messages from [fromSeq] through the measured end, oldest first. */
+    fun messagesFrom(sessionId: String, fromSeq: Long, throughSeq: Long = Long.MAX_VALUE): List<MessageRecord> =
         query(
-            "SELECT $MESSAGE_COLUMNS FROM messages WHERE session_id = ? AND seq >= ? ORDER BY seq ASC",
-            arrayOf(sessionId, fromSeq.toString()),
+            "SELECT $MESSAGE_COLUMNS FROM messages WHERE session_id = ? AND seq BETWEEN ? AND ? ORDER BY seq ASC",
+            arrayOf(sessionId, fromSeq.toString(), throughSeq.toString()),
         ) { c -> buildList { while (c.moveToNext()) add(c.toMessage()) } }
 
     /** A session's messages from [fromSeq] up to, not including, [untilSeq], oldest first. */
@@ -546,12 +545,22 @@ class HappyStore(@Volatile private var helper: SQLiteOpenHelper) {
             ) { c -> buildList { while (c.moveToNext()) add(c.toMessage()) } }
         }.sortedBy { it.seq }
 
-    /** The newest [limit] messages in the current run, oldest first. */
-    fun messages(sessionId: String, limit: Int = Int.MAX_VALUE): List<MessageRecord> =
+    /** The newest messages in the current run, oldest first. Stop before copying excess text out of the cursor. */
+    fun messages(sessionId: String, limit: Int = Int.MAX_VALUE, maxBytes: Long = Long.MAX_VALUE): List<MessageRecord> =
         query(
-            "SELECT * FROM (SELECT $MESSAGE_COLUMNS FROM messages WHERE $CURRENT_RUN ORDER BY seq DESC LIMIT ?) ORDER BY seq ASC",
+            "SELECT $MESSAGE_COLUMNS, $MESSAGE_BYTES FROM messages WHERE $CURRENT_RUN ORDER BY seq DESC LIMIT ?",
             arrayOf(sessionId, sessionId, limit.toString()),
-        ) { c -> buildList { while (c.moveToNext()) add(c.toMessage()) } }
+        ) { c ->
+            buildList {
+                var bytes = 0L
+                while (c.moveToNext()) {
+                    bytes += c.getLong(7)
+                    if (isNotEmpty() && bytes > maxBytes) break
+                    add(c.toMessage())
+                }
+                reverse()
+            }
+        }
 
     private fun updateHistory(sessionId: String, oldest: Long, newest: Long, hasOlder: Boolean) {
         val values = ContentValues().apply {
@@ -956,6 +965,8 @@ class HappyStore(@Volatile private var helper: SQLiteOpenHelper) {
         // Don't join two cached ranges across a gap. Page back from the current
         // run until older rows are reachable again.
         private const val CURRENT_RUN = "session_id = ? AND seq >= (SELECT messages_oldest_seq FROM sessions WHERE id = ?)"
+        private const val MESSAGE_BYTES = "CASE WHEN length(CAST(content AS BLOB)) <= ${StoredJson.MAX_READ_BYTES} " +
+            "THEN length(CAST(content AS BLOB)) ELSE 0 END"
         private val MESSAGE_COLUMNS = "session_id, seq, id, local_id, ${bounded("content")}, created_at, updated_at"
         private const val MACHINE_COLUMNS = "id, seq, created_at, updated_at, active, active_at, metadata, metadata_version, " +
             "daemon_state, daemon_state_version, data_key"

@@ -110,20 +110,18 @@ class SyncApi(private val http: HappyHttp, private val token: String) {
     )
 
     /** Messages with seq > [afterSeq], oldest first. */
-    suspend fun messagesAfter(sessionId: String, afterSeq: Long, limit: Int): ApiMessagePage = http.get(
+    suspend fun messagesAfter(sessionId: String, afterSeq: Long, limit: Int): ApiMessagePage = http.getStream(
         path = "/v3/sessions/$sessionId/messages",
-        response = ApiMessagePage.serializer(),
         token = token,
         query = mapOf("after_seq" to afterSeq.toString(), "limit" to limit.toString()),
-    )
+    ) { readMessagePage(it) }
 
     /** Messages with seq < [beforeSeq], newest first (backward paging). */
-    suspend fun messagesBefore(sessionId: String, beforeSeq: Long, limit: Int): ApiMessagePage = http.get(
+    suspend fun messagesBefore(sessionId: String, beforeSeq: Long, limit: Int): ApiMessagePage = http.getStream(
         path = "/v3/sessions/$sessionId/messages",
-        response = ApiMessagePage.serializer(),
         token = token,
         query = mapOf("before_seq" to beforeSeq.toString(), "limit" to limit.toString()),
-    )
+    ) { readMessagePage(it) }
 
     /** Stores messages; the server dedupes on localId, so a retry is safe. */
     suspend fun sendMessages(sessionId: String, messages: List<ApiOutgoingMessage>): ApiStoredMessages = http.post(

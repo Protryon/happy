@@ -152,11 +152,14 @@ class SyncChatMessagesSource(private val sync: MessageSync, private val sender: 
     override suspend fun loadOlder(sessionId: String): Boolean = sync.loadOlder(sessionId)
 }
 
-/** Every stored record of the session, without fetching: for signed-out previews and tests. */
+/** The same newest window while the account starts, without fetching or parsing the whole cache. */
 class StoreChatMessagesSource(private val store: HappyStore) : ChatMessagesSource {
     override fun messages(sessionId: String): Flow<ChatPage> =
         combine(store.messageChanges(sessionId), store.outboxChanges(sessionId)) { _, _ ->
-            ChatPage(store.messages(sessionId), outbox = store.outbox(sessionId))
+            ChatPage(
+                store.messages(sessionId, MessageSync.WINDOW_SIZE, MessageSync.WINDOW_BYTES),
+                outbox = store.outbox(sessionId),
+            )
         }.distinctUntilChanged().flowOn(Dispatchers.IO)
 
     override suspend fun loadOlder(sessionId: String): Boolean = false

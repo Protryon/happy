@@ -3,6 +3,7 @@ package com.slopus.happy.sync
 import com.slopus.happy.testing.cancelAndAwait
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.slopus.happy.chat.StoreChatMessagesSource
 import com.slopus.happy.data.HappyDatabase
 import com.slopus.happy.data.HappyStore
 import com.slopus.happy.data.MessageRecord
@@ -245,6 +246,23 @@ class MessageSyncTest {
         assertEquals((503L..702L).toList(), shown)
     }
 
+    @Test
+    fun beforeTheAccountIsReadyTheCachedPreviewIsBoundedAndIncludesPendingSends() = runBlocking {
+        session(0)
+        val source = StoreChatMessagesSource(store)
+        val small = (1L..1000L).map { MessageRecord("s", it, "m$it", null, "{}", it, it) }
+        store.insertMessages("s", small)
+        enqueueEcho()
+        val preview = source.messages("s").first()
+        assertEquals(small.takeLast(MessageSync.WINDOW_SIZE), preview.records)
+        assertEquals("local", preview.outbox.single().localId)
+
+        val text = "x".repeat(300 * 1024)
+        store.insertMessages("s", (1001L..1020L).map { MessageRecord("s", it, "m$it", null, text, it, it) })
+        assertEquals((1008L..1020L).toList(), source.messages("s").first().records.map { it.seq })
+        assertTrue(messageRequests().isEmpty())
+    }
+
     /** A chat of huge messages opens on as many as fit the byte budget, and scrolls back by the same. */
     @Test
     fun aChatOfHugeMessagesOpensOnFewer() = runBlocking {
@@ -254,6 +272,11 @@ class MessageSyncTest {
         repeat(40) { server.appendMessage("s", buildJsonObject { put("n", it + 1); put("text", big) }) }
         store.upsertSessions(listOfNotNull(RecordDecoder(server.encryption).session(server.sessions.single())))
         sync.catchUp("s")
+        // The wire page would exceed 15 MiB. The rest must still be reachable by its exclusive cursor.
+        val history = store.messageHistory("s")!!
+        assertTrue(history.hasOlder && history.oldestSeq > 1)
+        sync.prefetchOlder("s")
+        assertEquals((1L..40L).toList(), seqs())
         val open = scope.launch { sync.messages("s").collect {} }
         assertEquals((28L..40L).toList(), sync.messages("s").first().map { it.seq })
         assertTrue(sync.loadOlder("s"))
@@ -326,6 +349,19 @@ class MessageSyncTest {
     }
 
     @Test
+    fun byteLimitedForwardPagesFillAShortGapWithoutJumping() = runBlocking {
+        session(1)
+        sync.catchUp("s")
+        val text = "a".repeat(300 * 1024)
+        repeat(23) { server.appendMessage("s", buildJsonObject { put("text", text) }) }
+        sync.catchUp("s")
+        val forward = messageRequests().drop(1)
+        assertTrue(forward.size > 1)
+        assertTrue(forward.all { it.url.queryParameter("after_seq") != null })
+        assertEquals((1L..24L).toList(), seqs())
+    }
+
+    @Test
     fun staleListingDiscoversALargeGapAfterOneForwardPage() = runBlocking {
         session(1)
         sync.catchUp("s")
@@ -333,6 +369,22 @@ class MessageSyncTest {
         sync.catchUp("s")
         assertEquals(3, messageRequests().size)
         assertEquals("1", messageRequests()[1].url.queryParameter("after_seq"))
+        assertEquals(1102L, store.messageHistory("s")!!.oldestSeq)
+        assertEquals(1201L, store.messagesSeq("s"))
+    }
+
+    @Test
+    fun shortWirePagesStillRevealALargeGapInAStaleListing() = runBlocking {
+        session(1)
+        sync.catchUp("s")
+        append(1200, list = false)
+        server.pageOverride = { request ->
+            if (request.url.queryParameter("after_seq") == "1") {
+                ApiMessagePage(server.messages.getValue("s").drop(1).take(20), hasMore = true)
+            } else null
+        }
+        sync.catchUp("s")
+        assertEquals(listOf("1", "21"), messageRequests().mapNotNull { it.url.queryParameter("after_seq") })
         assertEquals(1102L, store.messageHistory("s")!!.oldestSeq)
         assertEquals(1201L, store.messagesSeq("s"))
     }
@@ -370,6 +422,17 @@ class MessageSyncTest {
         assertEquals("1", messageRequests()[2].url.queryParameter("after_seq"))
         assertTrue(store.outbox("s").isEmpty())
         assertEquals((1L..602L).toList(), seqs())
+    }
+
+    @Test
+    fun aBurstOfMultibyteRowsIsMeasuredBeforeReopeningACachedWindow() = runBlocking {
+        session(1)
+        sync.catchUp("s")
+        assertEquals(1L, sync.messages("s").first().first().seq)
+        // Under 4 Mi characters, over 8 MiB. Counting characters after the read misses it.
+        val output = "一".repeat(100 * 1024)
+        store.insertMessages("s", (2L..31L).map { MessageRecord("s", it, "m$it", null, output, it, it) })
+        assertEquals((19L..31L).toList(), sync.messages("s").first().map { it.seq })
     }
 
     @Test
