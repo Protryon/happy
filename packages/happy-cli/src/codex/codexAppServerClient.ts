@@ -402,7 +402,10 @@ export class CodexAppServerClient {
 
         if (method === 'thread/status/changed') {
             const statusType = params?.status?.type;
-            if (statusType === 'idle' && this.pendingTurnCompletion) {
+            const statusThreadId = stringOrNull(params?.threadId);
+            // A subagent's thread going idle says nothing about this one's turn.
+            const isOwnThread = statusThreadId === null || this._threadId === null || statusThreadId === this._threadId;
+            if (statusType === 'idle' && isOwnThread && this.pendingTurnCompletion) {
                 this.emitRawTurnCompletion(this._turnId, 'completed', null, method);
             }
             return true;
@@ -596,14 +599,9 @@ export class CodexAppServerClient {
                 });
             }
 
-            if (item.phase === 'final_answer' && this.pendingTurnCompletion) {
-                this.emitRawTurnCompletion(
-                    this.extractTurnId(params),
-                    'completed',
-                    null,
-                    `${method}:final_answer`,
-                );
-            }
+            // A final answer does not end the turn: Codex can go on for hours
+            // in the same turn (a message steered into it, more work to do).
+            // Only turn/completed, or the thread going idle, says it is over.
             return true;
         }
 

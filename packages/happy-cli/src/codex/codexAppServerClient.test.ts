@@ -600,6 +600,77 @@ describe('CodexAppServerClient sandbox integration', () => {
         await client.disconnect();
     });
 
+    it('keeps the turn running after a final answer until Codex ends it', async () => {
+        let stdoutRef: (NodeJS.ReadableStream & { push: (chunk: string) => void }) | null = null;
+        const proc = createMockProcess({
+            pid: 2104,
+            onRequest: (msg, stdout) => {
+                stdoutRef = stdout;
+                if (msg.id == null) return;
+                if (msg.method === 'thread/start') {
+                    setTimeout(() => pushJsonLine(stdout, {
+                        id: msg.id,
+                        result: {
+                            thread: { id: 'thread-1', path: '/tmp/thread-1' },
+                            model: 'gpt-test',
+                            modelProvider: 'openai',
+                            cwd: '/tmp/project',
+                            approvalPolicy: 'never',
+                            sandbox: { type: 'dangerFullAccess' },
+                            reasoningEffort: null,
+                        },
+                    }), 0);
+                }
+                if (msg.method === 'turn/start') {
+                    setTimeout(() => {
+                        pushJsonLine(stdout, { id: msg.id, result: { turn: { id: 'turn-1', items: [], status: 'inProgress', error: null } } });
+                        pushJsonLine(stdout, { method: 'turn/started', params: { threadId: 'thread-1', turn: { id: 'turn-1' } } });
+                        pushJsonLine(stdout, {
+                            method: 'item/completed',
+                            params: {
+                                threadId: 'thread-1',
+                                turnId: 'turn-1',
+                                item: { type: 'agentMessage', id: 'msg-1', text: 'first answer', phase: 'final_answer' },
+                            },
+                        });
+                        pushJsonLine(stdout, { method: 'thread/status/changed', params: { threadId: 'thread-child', status: { type: 'idle' } } });
+                        pushJsonLine(stdout, {
+                            method: 'item/completed',
+                            params: {
+                                threadId: 'thread-1',
+                                turnId: 'turn-1',
+                                item: { type: 'agentMessage', id: 'msg-2', text: 'still going', phase: 'commentary' },
+                            },
+                        });
+                    }, 0);
+                }
+            },
+        });
+        mockSpawn.mockImplementationOnce(() => proc);
+
+        const { CodexAppServerClient } = await import('./codexAppServerClient');
+        const client = new CodexAppServerClient();
+        const events: Array<{ type: string; [key: string]: unknown }> = [];
+        client.setEventHandler((msg) => {
+            events.push(msg as { type: string; [key: string]: unknown });
+        });
+        await client.connect();
+        await client.startThread({ model: 'gpt-test', cwd: '/tmp/project', approvalPolicy: 'never', sandbox: 'danger-full-access' });
+
+        const turn = client.sendTurnAndWait('go');
+        await waitFor(() => events.some((event) => event.message === 'still going'));
+        expect(events.some((event) => event.type === 'task_complete')).toBe(false);
+        // The id Stop interrupts and mid-turn messages are steered into.
+        expect(client.turnId).toBe('turn-1');
+
+        pushJsonLine(stdoutRef!, { method: 'turn/completed', params: { threadId: 'thread-1', turn: { id: 'turn-1', status: 'completed' } } });
+        await expect(turn).resolves.toEqual({ aborted: false });
+        expect(events.filter((event) => event.type === 'task_complete')).toHaveLength(1);
+        expect(client.turnId).toBeNull();
+
+        await client.disconnect();
+    });
+
     it('steers a message into the running turn, and reports a refusal', async () => {
         const requests: MockRpcMessage[] = [];
         let stdoutRef: (NodeJS.ReadableStream & { push: (chunk: string) => void }) | null = null;
@@ -1600,6 +1671,13 @@ describe('CodexAppServerClient sandbox integration', () => {
                                 },
                             },
                         });
+                        pushJsonLine(stdout, {
+                            method: 'turn/completed',
+                            params: {
+                                threadId: 'thread-raw-3',
+                                turn: { id: 'turn-raw-3', items: [], status: 'completed', error: null },
+                            },
+                        });
                     }, 0);
                 }
             },
@@ -1886,7 +1964,7 @@ describe('CodexAppServerClient sandbox integration', () => {
         await client.disconnect();
     });
 
-    it('falls back to final answer completion when raw turn/completed is missing', async () => {
+    it('falls back to the thread going idle when raw turn/completed is missing', async () => {
         const proc = createMockProcess({
             pid: 3002,
             onRequest: (msg, stdout) => {
@@ -1934,6 +2012,10 @@ describe('CodexAppServerClient sandbox integration', () => {
                                     phase: 'final_answer',
                                 },
                             },
+                        });
+                        pushJsonLine(stdout, {
+                            method: 'thread/status/changed',
+                            params: { threadId: 'thread-raw-2', status: { type: 'idle' } },
                         });
                     }, 0);
                 }
