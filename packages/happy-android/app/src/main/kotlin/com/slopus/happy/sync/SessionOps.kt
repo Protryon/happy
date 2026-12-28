@@ -178,6 +178,30 @@ class SessionOps internal constructor(
         }
     }
 
+    /**
+     * Deletes all but the newest [HISTORY_KEPT] messages, for good, from the
+     * server and this device. The agent reads its own transcript on its
+     * machine, so what it remembers does not change.
+     */
+    suspend fun clearOlderHistory(sessionId: String): OpResult {
+        return try {
+            val newest = withContext(io) { maxOf(store.session(sessionId)?.seq ?: 0, store.messagesSeq(sessionId)) }
+            val before = newest - HISTORY_KEPT + 1
+            if (before <= 1) return OpResult(true)
+            api.truncateSession(sessionId, before)
+            withContext(io) { store.truncateMessages(sessionId, before) }
+            OpResult(true)
+        } catch (e: HttpStatusException) {
+            // An older server has no such route, and says so differently from a session it doesn't know.
+            val unsupported = e.status == 404 && "Session not found" !in e.body
+            OpResult(false, if (unsupported) "The Happy server needs an update to clear history." else e.body.ifEmpty { null })
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            OpResult(false, e.message)
+        }
+    }
+
     /** ops.ts `sessionBash`. */
     suspend fun bash(sessionId: String, command: String, cwd: String? = null, timeoutMs: Long? = null): BashResult =
         attempt({ BashResult(success = false, stdout = "", stderr = it ?: "Unknown error", exitCode = -1, error = it ?: "Unknown error") }) {
@@ -252,6 +276,8 @@ class SessionOps internal constructor(
     }
 
     companion object {
+        /** What [clearOlderHistory] leaves: as much as a chat opens on ([MessageSync.WINDOW_SIZE]). */
+        const val HISTORY_KEPT = MessageSync.WINDOW_SIZE
         const val ABORT_REASON = "The user doesn't want to proceed with this tool use. The tool use was rejected " +
             "(eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and " +
             "wait for the user to tell you how to proceed."

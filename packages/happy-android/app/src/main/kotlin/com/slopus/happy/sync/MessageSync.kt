@@ -299,6 +299,11 @@ class MessageSync(
      */
     fun viewingSessionIds(): Set<String> = viewing.keys.toCollection(LinkedHashSet())
 
+    /** The server deleted what came before [beforeSeq]. Waits for a page being fetched, which may still hold some of it. */
+    fun truncated(sessionId: String, beforeSeq: Long) {
+        scope.launch { lock(sessionId).withLock { withContext(io) { store.truncateMessages(sessionId, beforeSeq) } } }
+    }
+
     /** The session is gone: drop its in-memory state. */
     fun forget(sessionId: String) {
         preloadSlot.get()?.takeIf { it.sessionId == sessionId }?.let { if (preloadSlot.compareAndSet(it, null)) it.job.cancel() }

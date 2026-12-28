@@ -440,6 +440,36 @@ class HappyStore(@Volatile private var helper: SQLiteOpenHelper) {
     }
 
     /**
+     * The server deleted this session's messages before [beforeSeq]: drops
+     * them here, cached ones outside the run included, and ends the run's
+     * history there. A run wholly before it starts over at the next catch-up.
+     */
+    fun truncateMessages(sessionId: String, beforeSeq: Long) = transaction {
+        val history = messageHistory(sessionId) ?: return@transaction
+        val removed = db.delete("messages", "session_id = ? AND seq < ?", arrayOf(sessionId, beforeSeq.toString()))
+        if (removed > 0) {
+            dirty().messages += sessionId
+            dirty().messageWrites[sessionId] = null
+        }
+        if (!history.isLoaded) return@transaction
+        if (history.newestSeq < beforeSeq) {
+            val unloaded = ContentValues().apply {
+                putNull("messages_oldest_seq")
+                put("messages_has_older", false)
+            }
+            db.update("sessions", unloaded, "id = ?", arrayOf(sessionId))
+            dirty().messages += sessionId
+        } else {
+            updateHistory(
+                sessionId,
+                oldest = maxOf(history.oldestSeq, beforeSeq),
+                newest = history.newestSeq,
+                hasOlder = history.hasOlder && history.oldestSeq > beforeSeq,
+            )
+        }
+    }
+
+    /**
      * A message from the socket. It is stored only where it keeps the run
      * contiguous: right after the newest stored seq, or as the first message
      * of a session with nothing loaded yet.

@@ -7,4 +7,10 @@
 <resources>
     <string name="session_info_branch">Branch</string>
     <string name="session_info_loading_delayed">Session details are taking longer than expected</string>
+    <string name="session_info_clear_history">Clear Older History</string>
+    <string name="session_info_clear_history_subtitle">Permanently delete older messages from Happy</string>
+    <string name="session_info_clear_history_warning">All but the newest %1$d messages, tool calls included, will be permanently deleted from the Happy server and your devices. This cannot be undone. The agent keeps its own transcript, so what it remembers does not change.</string>
+    <string name="session_info_clear_history_action">Clear History</string>
+    <string name="session_info_clear_history_done">Older history was deleted.</string>
+    <string name="session_info_clear_history_failed">Couldn\'t clear the history</string>
 </resources>

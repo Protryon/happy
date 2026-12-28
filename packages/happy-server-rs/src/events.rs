@@ -266,6 +266,11 @@ pub fn simple_update(seq: i32, t: &str, key: &str, id: &str) -> Value {
     update(seq, Value::Object(b))
 }
 
+/// Messages with seq below `before` are gone (Rust server only).
+pub fn truncate_session_update(seq: i32, session_id: &str, before: i32) -> Value {
+    update(seq, json!({"t": "truncate-session", "sid": session_id, "beforeSeq": before}))
+}
+
 pub fn new_message_update(msg: Value, session_id: &str, seq: i32) -> Value {
     let mut b = Map::with_capacity(3);
     b.insert("t".into(), json!("new-message"));

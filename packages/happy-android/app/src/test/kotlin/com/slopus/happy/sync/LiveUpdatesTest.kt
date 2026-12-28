@@ -312,6 +312,16 @@ class LiveUpdatesTest {
     }
 
     @Test
+    fun historyClearedOnAnotherDeviceGoesHereToo() {
+        repeat(20) { server.appendMessage("s1", text(it + 1)) }
+        h.startAndSync()
+        runBlocking { h.account.messages.catchUp("s1") }
+        assertEquals(20, store.messages("s1").size)
+        server.emitUpdate(buildJsonObject { put("t", "truncate-session"); put("sid", "s1"); put("beforeSeq", 15) })
+        eventually { store.messages("s1").map { it.seq } == (15L..20L).toList() }
+    }
+
+    @Test
     fun machinesAreCreatedUpdatedAndDeletedLive() {
         h.startAndSync()
         server.addMachine("m2")

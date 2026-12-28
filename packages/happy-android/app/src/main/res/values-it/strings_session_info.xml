@@ -2,4 +2,10 @@
 <resources>
     <string name="session_info_branch">Branch</string>
     <string name="session_info_loading_delayed">Il caricamento dei dettagli della sessione sta richiedendo più tempo del previsto</string>
+    <string name="session_info_clear_history">Cancella cronologia precedente</string>
+    <string name="session_info_clear_history_subtitle">Elimina definitivamente da Happy i messaggi meno recenti</string>
+    <string name="session_info_clear_history_warning">Tutti i messaggi tranne i %1$d più recenti, comprese le chiamate agli strumenti, verranno eliminati definitivamente dal server Happy e dai tuoi dispositivi. Questa azione non può essere annullata. L\'agente conserva la propria trascrizione, quindi ciò che ricorda non cambia.</string>
+    <string name="session_info_clear_history_action">Cancella cronologia</string>
+    <string name="session_info_clear_history_done">La cronologia precedente è stata eliminata.</string>
+    <string name="session_info_clear_history_failed">Impossibile cancellare la cronologia</string>
 </resources>

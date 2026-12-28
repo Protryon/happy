@@ -100,6 +100,8 @@ class HomeServices private constructor(private val graph: AppGraph) {
 
         override suspend fun delete(session: Session): OpResult = archiver.delete(session)
 
+        override suspend fun clearOlderHistory(session: Session): OpResult = sessionActions.clearOlderHistory(session.id)
+
         override suspend fun cleanupWorktree(session: Session, confirm: suspend () -> Boolean) = this@HomeServices.cleanupWorktree(session, confirm)
     }
 

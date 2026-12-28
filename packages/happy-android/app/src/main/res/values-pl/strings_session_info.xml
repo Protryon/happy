@@ -2,4 +2,10 @@
 <resources>
     <string name="session_info_branch">Gałąź</string>
     <string name="session_info_loading_delayed">Wczytywanie szczegółów sesji trwa dłużej niż oczekiwano</string>
+    <string name="session_info_clear_history">Wyczyść starszą historię</string>
+    <string name="session_info_clear_history_subtitle">Trwale usuń starsze wiadomości z Happy</string>
+    <string name="session_info_clear_history_warning">Wszystkie wiadomości oprócz %1$d najnowszych, w tym wywołania narzędzi, zostaną trwale usunięte z serwera Happy i z Twoich urządzeń. Tej operacji nie można cofnąć. Agent zachowuje własny zapis rozmowy, więc to, co pamięta, się nie zmieni.</string>
+    <string name="session_info_clear_history_action">Wyczyść historię</string>
+    <string name="session_info_clear_history_done">Starsza historia została usunięta.</string>
+    <string name="session_info_clear_history_failed">Nie udało się wyczyścić historii</string>
 </resources>

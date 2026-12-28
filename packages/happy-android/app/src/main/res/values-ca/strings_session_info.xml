@@ -2,4 +2,10 @@
 <resources>
     <string name="session_info_branch">Branca</string>
     <string name="session_info_loading_delayed">Els detalls de la sessió triguen més del previst a carregar-se</string>
+    <string name="session_info_clear_history">Esborra l\'historial antic</string>
+    <string name="session_info_clear_history_subtitle">Elimina permanentment de Happy els missatges antics</string>
+    <string name="session_info_clear_history_warning">Tots els missatges excepte els %1$d més recents, incloses les crides a eines, s\'eliminaran permanentment del servidor de Happy i dels teus dispositius. Aquesta acció no es pot desfer. L\'agent conserva la seva pròpia transcripció, de manera que el que recorda no canvia.</string>
+    <string name="session_info_clear_history_action">Esborra l\'historial</string>
+    <string name="session_info_clear_history_done">S\'ha eliminat l\'historial antic.</string>
+    <string name="session_info_clear_history_failed">No s\'ha pogut esborrar l\'historial</string>
 </resources>

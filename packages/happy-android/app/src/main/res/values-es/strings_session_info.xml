@@ -2,4 +2,10 @@
 <resources>
     <string name="session_info_branch">Rama</string>
     <string name="session_info_loading_delayed">Los detalles de la sesión tardan más de lo esperado en cargarse</string>
+    <string name="session_info_clear_history">Borrar historial antiguo</string>
+    <string name="session_info_clear_history_subtitle">Eliminar de Happy los mensajes antiguos de forma permanente</string>
+    <string name="session_info_clear_history_warning">Se eliminarán permanentemente del servidor de Happy y de tus dispositivos todos los mensajes salvo los %1$d más recientes, incluidas las llamadas a herramientas. Esta acción no se puede deshacer. El agente conserva su propia transcripción, así que lo que recuerda no cambia.</string>
+    <string name="session_info_clear_history_action">Borrar historial</string>
+    <string name="session_info_clear_history_done">Se eliminó el historial antiguo.</string>
+    <string name="session_info_clear_history_failed">No se pudo borrar el historial</string>
 </resources>

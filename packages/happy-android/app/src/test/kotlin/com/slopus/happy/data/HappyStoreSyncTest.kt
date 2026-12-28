@@ -164,6 +164,30 @@ class HappyStoreSyncTest {
     }
 
     @Test
+    fun truncatingEndsTheRunAtTheCut() {
+        store.upsertSessions(listOf(session()))
+        store.applyNewestPage("s", (1L..10L).map { message(it, "l$it") }, hasOlder = false)
+        store.applyNewestPage("s", (50L..60L).map { message(it, "l$it") }, hasOlder = true)
+
+        // Before the run: only the cached rows go, and the server still has some between.
+        store.truncateMessages("s", 5)
+        assertEquals((5L..10L).toList(), store.messagesBetween("s", 1, 20).map { it.seq })
+        assertEquals(true, store.messageHistory("s")!!.hasOlder)
+
+        store.truncateMessages("s", 55)
+        assertEquals((55L..60L).toList(), store.messages("s").map { it.seq })
+        assertEquals(55L, store.messageHistory("s")!!.oldestSeq)
+        assertEquals(false, store.messageHistory("s")!!.hasOlder)
+        assertEquals(emptyList<Long>(), store.messagesBetween("s", 1, 55).map { it.seq })
+
+        // This device was further behind than the cut: the next catch-up starts over.
+        store.truncateMessages("s", 100)
+        assertEquals(false, store.messageHistory("s")!!.isLoaded)
+        store.applyNewestPage("s", listOf(message(100, "l100")), hasOlder = false)
+        assertEquals(listOf(100L), store.messages("s").map { it.seq })
+    }
+
+    @Test
     fun postConfirmationChecksTheEchoAtTheReturnedSequence() {
         store.upsertSessions(listOf(session()))
         store.applyNewestPage("s", listOf(message(860_094, "mine")), hasOlder = true)

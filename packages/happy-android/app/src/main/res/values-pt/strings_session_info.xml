@@ -2,4 +2,10 @@
 <resources>
     <string name="session_info_branch">Branch</string>
     <string name="session_info_loading_delayed">Os detalhes da sessão estão demorando mais do que o esperado para carregar</string>
+    <string name="session_info_clear_history">Limpar histórico antigo</string>
+    <string name="session_info_clear_history_subtitle">Excluir permanentemente do Happy as mensagens antigas</string>
+    <string name="session_info_clear_history_warning">Todas as mensagens, exceto as %1$d mais recentes, incluindo chamadas de ferramentas, serão excluídas permanentemente do servidor Happy e dos seus dispositivos. Esta ação não pode ser desfeita. O agente mantém a própria transcrição, portanto o que ele lembra não muda.</string>
+    <string name="session_info_clear_history_action">Limpar histórico</string>
+    <string name="session_info_clear_history_done">O histórico antigo foi excluído.</string>
+    <string name="session_info_clear_history_failed">Não foi possível limpar o histórico</string>
 </resources>

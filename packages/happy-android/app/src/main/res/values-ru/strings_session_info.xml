@@ -2,4 +2,10 @@
 <resources>
     <string name="session_info_branch">Ветка</string>
     <string name="session_info_loading_delayed">Загрузка сведений о сессии занимает больше времени, чем ожидалось</string>
+    <string name="session_info_clear_history">Очистить старую историю</string>
+    <string name="session_info_clear_history_subtitle">Навсегда удалить старые сообщения из Happy</string>
+    <string name="session_info_clear_history_warning">Все сообщения, кроме %1$d последних, включая вызовы инструментов, будут навсегда удалены с сервера Happy и с ваших устройств. Это действие нельзя отменить. Агент хранит собственную запись разговора, поэтому его память не изменится.</string>
+    <string name="session_info_clear_history_action">Очистить историю</string>
+    <string name="session_info_clear_history_done">Старая история удалена.</string>
+    <string name="session_info_clear_history_failed">Не удалось очистить историю</string>
 </resources>

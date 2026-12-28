@@ -69,6 +69,7 @@ validation (params → body → querystring, before auth), `R` = zod response sc
 - [x] `GET /v2/sessions` A S — `cursor_v1_<id>` paging by `id desc`, `changedSince`
 - [x] `POST /v1/sessions` A S — create-or-load by tag, project link, `new-session` / `update-session`
 - [x] `POST /v1/sessions/:sessionId/archive` A S
+- [x] `POST /v1/sessions/:sessionId/truncate` A — Rust server only. Body `{beforeSeq}`: deletes the messages with a lower seq for good, answers `{success, done}` (`done: false`: still deleting after 20s), and sends `truncate-session` `{sid, beforeSeq}` to the user's devices
 - [x] `DELETE /v1/sessions/:sessionId` A S — cascade + `delete-session` + blob cleanup
 - [x] `GET /v3/sessions/:sessionId/messages` A S — `after_seq`/`before_seq`/`limit`/`hasMore`
 - [x] `POST /v3/sessions/:sessionId/messages` A S — localId dedup, batch seq, `new-message`; group commit with socket messages (QUIRKS deviation 9)

@@ -240,6 +240,40 @@ class SessionOpsTest {
         assertEquals(OpResult(false, """{"error":"Session not found"}"""), ops.delete("cli"))
     }
 
+    @Test
+    fun clearingOlderHistoryKeepsTheNewestMessagesHereAndOnTheServer() = runBlocking {
+        repeat(450) { server.appendMessage("cli", buildJsonObject { put("n", it + 1) }) }
+        h.startAndSync()
+        h.account.messages.catchUp("cli")
+        while (h.account.messages.loadOlder("cli")) Unit
+        assertEquals(450, h.store.messages("cli").size)
+
+        assertEquals(OpResult(true), ops.clearOlderHistory("cli"))
+        assertEquals((251L..450L).toList(), server.messages.getValue("cli").map { it.seq })
+        assertEquals((251L..450L).toList(), h.store.messages("cli").map { it.seq })
+        assertFalse(h.account.messages.loadOlder("cli"))
+
+        // Few enough already: nothing is asked of the server.
+        server.addSession("short", updatedAt = 200)
+        assertEquals(OpResult(true), ops.clearOlderHistory("short"))
+        assertEquals(1, server.requestsTo("/v1/sessions/cli/truncate").size)
+        assertEquals(0, server.requestsTo("/v1/sessions/short/truncate").size)
+    }
+
+    @Test
+    fun clearingHistoryOnAnOlderServerSaysSoAndDeletesNothing() = runBlocking {
+        repeat(300) { server.appendMessage("cli", buildJsonObject { put("n", it + 1) }) }
+        server.canTruncate = false
+        h.startAndSync()
+        h.account.messages.catchUp("cli")
+        val stored = h.store.messages("cli").size
+        val result = ops.clearOlderHistory("cli")
+        assertFalse(result.success)
+        assertTrue(result.message!!.contains("needs an update"))
+        assertEquals(stored, h.store.messages("cli").size)
+        assertNotNull(h.store.session("cli"))
+    }
+
     /** ops.rig.test.ts: does not call RPC methods that disappear after metadata refresh. */
     @Test
     fun aFileWriteHappyAgentStoppedAdvertisingIsNeverSent() = runBlocking {

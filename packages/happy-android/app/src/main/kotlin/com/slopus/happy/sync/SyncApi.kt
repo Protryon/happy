@@ -140,6 +140,15 @@ class SyncApi(private val http: HappyHttp, private val token: String) {
         http.send("DELETE", "/v1/sessions/$sessionId", token)
     }
 
+    /** Deletes the session's messages with seq below [beforeSeq], for good. */
+    suspend fun truncateSession(sessionId: String, beforeSeq: Long): ApiTruncateSessionResult = http.post(
+        path = "/v1/sessions/$sessionId/truncate",
+        body = ApiTruncateSession(beforeSeq),
+        bodySerializer = ApiTruncateSession.serializer(),
+        response = ApiTruncateSessionResult.serializer(),
+        token = token,
+    )
+
     suspend fun deleteMachine(machineId: String) {
         http.send("DELETE", "/v1/machines/$machineId", token)
     }

@@ -10,6 +10,7 @@ import com.slopus.happy.sync.ApiMachine
 import com.slopus.happy.sync.ApiMessage
 import com.slopus.happy.sync.ApiMessageContent
 import com.slopus.happy.sync.ApiMessagePage
+import com.slopus.happy.sync.ApiTruncateSession
 import com.slopus.happy.sync.ApiSession
 import com.slopus.happy.sync.ApiSessionPage
 import com.slopus.happy.sync.ApiSettings
@@ -81,6 +82,9 @@ class FakeHappyServer(secret: ByteArray = ByteArray(32) { (it * 7 + 1).toByte() 
     var settingsVersion = 0L
     var profile: JsonObject = buildJsonObject { put("id", "account-1") }
     var failProfile = false
+
+    /** False: a server from before `truncate`, which has no such route. */
+    var canTruncate = true
 
     /** Next settings POSTs that lose a race: before checking, the server's settings move on to this. */
     val settingsRaces = ArrayDeque<JsonObject>()
@@ -238,6 +242,14 @@ class FakeHappyServer(secret: ByteArray = ByteArray(32) { (it * 7 + 1).toByte() 
                 // Prisma's @updatedAt: the change reaches the next delta sync.
                 sessions[index] = sessions[index].copy(active = false, updatedAt = ++clock)
                 json(200, """{"success":true}""")
+            }
+            path.startsWith("/v1/sessions/") && path.endsWith("/truncate") && request.method == "POST" -> {
+                val id = path.removePrefix("/v1/sessions/").removeSuffix("/truncate")
+                if (!canTruncate) return json(404, """{"error":"Not found","path":"$path","method":"POST"}""")
+                if (sessions.none { it.id == id }) return json(404, """{"error":"Session not found"}""")
+                val before = HappyJson.decodeFromString(ApiTruncateSession.serializer(), request.body!!.utf8()).beforeSeq
+                messages[id]?.removeAll { it.seq < before }
+                json(200, """{"success":true,"done":true}""")
             }
             path.startsWith("/v1/sessions/") && request.method == "DELETE" -> {
                 val id = path.removePrefix("/v1/sessions/")

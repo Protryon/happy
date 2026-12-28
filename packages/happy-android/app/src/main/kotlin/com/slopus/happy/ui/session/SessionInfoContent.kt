@@ -77,6 +77,7 @@ import com.slopus.happy.ui.theme.HappyTheme
 import com.slopus.happy.ui.theme.happyTextStyle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import com.slopus.happy.sync.SessionOps
 import kotlinx.serialization.json.JsonObject
 import java.time.ZoneId
 
@@ -100,6 +101,7 @@ internal fun SessionInfoContent(
     var alert by remember { mutableStateOf<Alert?>(null) }
     var forking by remember { mutableStateOf(false) }
     var archiving by remember { mutableStateOf(false) }
+    var clearing by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     var duplicating by remember { mutableStateOf(false) }
     val metadata = session.metadata
@@ -137,6 +139,11 @@ internal fun SessionInfoContent(
     val missingMetadata = stringResource(R.string.session_fork_error_missing_metadata)
     val archiveFailed = stringResource(R.string.session_info_failed_to_archive_session)
     val botArchiveFailed = stringResource(R.string.home_bot_archive_offline)
+    val clearTitle = stringResource(R.string.session_info_clear_history)
+    val clearWarning = stringResource(R.string.session_info_clear_history_warning, SessionOps.HISTORY_KEPT)
+    val clearAction = stringResource(R.string.session_info_clear_history_action)
+    val clearDone = stringResource(R.string.session_info_clear_history_done)
+    val clearFailed = stringResource(R.string.session_info_clear_history_failed)
     val deleteFailed = stringResource(R.string.session_info_failed_to_delete_session)
     val deleteTitle = stringResource(R.string.session_info_delete_session)
     val deleteWarning = stringResource(R.string.session_info_delete_session_warning)
@@ -299,8 +306,38 @@ internal fun SessionInfoContent(
                     modifier = Modifier.testTag(SessionInfoTags.ARCHIVE),
                 )
             }
-            // A bot or a task keeps one conversation for life: never deleted.
+            // A bot or a task keeps one conversation for life: never deleted, nor any of it.
             if (metadata?.bot == null && !task) {
+                if (session.seq > SessionOps.HISTORY_KEPT) {
+                    Item(
+                        title = clearTitle,
+                        subtitle = stringResource(R.string.session_info_clear_history_subtitle),
+                        icon = { SettingsTile(Ionicon.TimeOutline, SettingsTiles.red) },
+                        destructive = true,
+                        loading = clearing,
+                        onClick = {
+                            alert = Alert(
+                                clearTitle,
+                                clearWarning,
+                                listOf(
+                                    AlertButton(cancel),
+                                    AlertButton(clearAction, destructive = true) {
+                                        clearing = true
+                                        scope.launch {
+                                            try {
+                                                val result = controls.clearOlderHistory(session)
+                                                if (result.success) show(successTitle, clearDone) else show(errorTitle, result.message ?: clearFailed)
+                                            } finally {
+                                                clearing = false
+                                            }
+                                        }
+                                    },
+                                ),
+                            )
+                        },
+                        modifier = Modifier.testTag(SessionInfoTags.CLEAR_HISTORY),
+                    )
+                }
                 Item(
                     title = deleteTitle,
                     subtitle = stringResource(R.string.session_info_delete_session_subtitle),

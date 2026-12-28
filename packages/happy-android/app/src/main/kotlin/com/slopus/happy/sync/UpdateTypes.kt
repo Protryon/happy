@@ -32,6 +32,17 @@ data class ApiSessionUpdate(
 @Serializable
 data class ApiDeleteSessionUpdate(val sid: String)
 
+/** `truncate-session`: the session's messages with seq below [beforeSeq] were deleted for good. */
+@Serializable
+data class ApiTruncateSessionUpdate(val sid: String, val beforeSeq: Long)
+
+@Serializable
+data class ApiTruncateSession(val beforeSeq: Long)
+
+/** [done]: false while the server is still deleting. */
+@Serializable
+data class ApiTruncateSessionResult(val success: Boolean, val done: Boolean = true)
+
 /** `new-machine` carries the whole record, data key included (buildNewMachineUpdate). */
 @Serializable
 data class ApiNewMachineUpdate(

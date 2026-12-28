@@ -75,6 +75,7 @@ class LiveUpdates(
             "new-session" -> decode(ApiSession.serializer(), body)?.let(::newSession) ?: requestSync()
             "update-session" -> decode(ApiSessionUpdate.serializer(), body)?.let { updateSession(it, body, update) }
             "delete-session" -> decode(ApiDeleteSessionUpdate.serializer(), body)?.let { deleteSession(it.sid) }
+            "truncate-session" -> decode(ApiTruncateSessionUpdate.serializer(), body)?.let { messages.truncated(it.sid, it.beforeSeq) }
             "new-machine" -> decode(ApiNewMachineUpdate.serializer(), body)?.let(::newMachine)
             "update-machine" -> decode(ApiMachineUpdate.serializer(), body)?.let { updateMachine(it, update) }
             "delete-machine" -> decode(ApiDeleteMachineUpdate.serializer(), body)?.let {

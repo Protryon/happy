@@ -45,6 +45,9 @@ interface SessionActions {
     /** sessionDelete: the session and everything in it, permanently. */
     suspend fun delete(sessionId: String): OpResult
 
+    /** Everything but the newest messages, permanently; the agent keeps its own transcript. */
+    suspend fun clearOlderHistory(sessionId: String): OpResult = OpResult(false)
+
     /** Happy Agent's `leaveTask`: out of this person's list, running on for the rest. */
     suspend fun leaveTask(sessionId: String): TaskOpResult = TaskOpResult.Unreachable
 
@@ -59,6 +62,8 @@ class LiveSessionActions(private val ops: () -> SessionOps?) : SessionActions {
     override suspend fun archiveOnServer(sessionId: String): OpResult = ops()?.archive(sessionId) ?: SIGNED_OUT
 
     override suspend fun delete(sessionId: String): OpResult = ops()?.delete(sessionId) ?: SIGNED_OUT
+
+    override suspend fun clearOlderHistory(sessionId: String): OpResult = ops()?.clearOlderHistory(sessionId) ?: SIGNED_OUT
 
     override suspend fun leaveTask(sessionId: String): TaskOpResult = ops()?.leaveTask(sessionId) ?: TaskOpResult.Unreachable
 

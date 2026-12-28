@@ -21,6 +21,10 @@
 //! writer. It is throttled (`HISTORY_OFFLOAD_ROWS_PER_SEC`, `_CONCURRENCY`,
 //! `HISTORY_RETAIN_ROWS_PER_SEC`, `HISTORY_SCAN_PAUSE`).
 //!
+//! `truncate` deletes a session's oldest messages for good, rows and pages. It and
+//! the job's steps on one session exclude each other (`session_lock`): the job
+//! compares rows with pages, and would call a half-truncated page bad.
+//!
 //! Object keys: `history/<prefix>/<startSeq>-<endSeq>.json.zst`, the prefix an
 //! HMAC of the session id under a key derived from `HANDY_MASTER_SECRET` (session
 //! ids are not secret). `SessionMessagePage.objectKey` is the key of record; the
@@ -256,6 +260,27 @@ impl Store {
         }
     }
 
+    /// The given keys only. Missing ones are fine.
+    pub async fn delete_keys(&self, keys: &[String]) -> anyhow::Result<()> {
+        match &self.s3 {
+            Some((s3, bucket)) => {
+                for chunk in keys.chunks(100) {
+                    s3.remove_objects(bucket, chunk).await?;
+                }
+            }
+            None => {
+                for k in keys {
+                    match tokio::fs::remove_file(self.path(k)?).await {
+                        Ok(()) => {}
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(e) => return Err(e.into()),
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// The given keys, then whatever else is under `history/<prefix>/`.
     pub async fn delete(&self, keys: &[String], prefix: &str) -> anyhow::Result<()> {
         let dir = format!("history/{}/", prefix);
@@ -312,6 +337,8 @@ pub struct History {
     /// Test-only (`hold`): no more row deletion; held while a deletion runs.
     hold: AtomicBool,
     deleting: tokio::sync::Mutex<()>,
+    /// See `session_lock`.
+    sessions: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
 
 #[derive(Default)]
@@ -334,6 +361,34 @@ impl History {
             merge: AtomicBool::new(c.history.mode == Mode::Retain),
             hold: AtomicBool::new(false),
             deleting: tokio::sync::Mutex::new(()),
+            sessions: Default::default(),
+        }
+    }
+}
+
+/// Held by each step of the job on a session's pages, and by `truncate`.
+async fn session_lock(app: &App, sid: &str) -> tokio::sync::OwnedMutexGuard<()> {
+    let lock = {
+        let mut all = app.history.sessions.lock();
+        all.retain(|_, l| Arc::strong_count(l) > 1);
+        all.entry(sid.to_string()).or_default().clone()
+    };
+    lock.lock_owned().await
+}
+
+/// `session_lock` for a page read before it was taken: `None` if the page has
+/// been truncated away since.
+async fn page_lock(app: &App, p: &PageRec) -> anyhow::Result<Option<tokio::sync::OwnedMutexGuard<()>>> {
+    let guard = session_lock(app, &p.session_id).await;
+    let found: Option<(String,)> = sqlx::query_as(r#"SELECT "id" FROM "SessionMessagePage" WHERE "id" = $1"#).bind(&p.id).fetch_optional(&app.pool).await?;
+    Ok(found.map(|_| guard))
+}
+
+fn cache_evict(app: &App, keys: &[String]) {
+    let mut c = app.history.cache.lock();
+    for k in keys {
+        if let Some(e) = c.entries.remove(k) {
+            c.bytes -= e.1;
         }
     }
 }
@@ -626,11 +681,68 @@ pub async fn forget_session(app: &App, sid: &str) -> anyhow::Result<()> {
             return Err(e);
         }
         sqlx::query(r#"DELETE FROM "SessionMessagePage" WHERE "sessionId" = $1"#).bind(sid).execute(&app.pool).await?;
-        let keys: HashSet<String> = keys.into_iter().collect();
-        app.history.cache.lock().entries.retain(|k, _| !keys.contains(k));
+        cache_evict(app, &keys);
     }
     sqlx::query(r#"DELETE FROM "SessionMessageLocalId" WHERE "sessionId" = $1"#).bind(sid).execute(&app.pool).await?;
     Ok(())
+}
+
+/// Rows deleted per statement by `truncate`.
+const TRUNCATE_ROWS: i64 = 5000;
+
+/// Deletes the session's messages with seq below `before`, for good: their page
+/// objects, the page rows and localIds, then the message rows. Repeating it after
+/// a failure or a crash finishes the job. Returns the message rows deleted.
+pub async fn truncate(app: &App, sid: &str, before: i32) -> anyhow::Result<u64> {
+    let _lock = session_lock(app, sid).await;
+    let pages: Vec<PageRec> = sqlx::query(&format!(r#"SELECT {} FROM "SessionMessagePage" WHERE "sessionId" = $1 AND "startSeq" < $2"#, PAGE_COLS))
+        .bind(sid)
+        .bind(before)
+        .fetch_all(&app.pool)
+        .await?
+        .iter()
+        .map(page_rec)
+        .collect();
+    // A page across the cut goes too. When it is the only copy, its rows return
+    // to Postgres first; those past the cut stay there.
+    for p in pages.iter().filter(|p| p.end >= before && p.state == "offloaded") {
+        rehydrate_page(app, p).await.with_context(|| format!("page {} not rehydrated", p))?;
+    }
+    if !pages.is_empty() {
+        let keys: Vec<String> = pages.iter().map(|p| p.key.clone()).collect();
+        if let Err(e) = app.history.store.delete_keys(&keys).await {
+            app.metrics.history_storage_errors.with_label_values(&["delete"]).inc();
+            return Err(e);
+        }
+        let ids: Vec<String> = pages.iter().map(|p| p.id.clone()).collect();
+        let s = sid.to_string();
+        db::tx(&app.pool, move |c| {
+            Box::pin(async move {
+                sqlx::query(r#"DELETE FROM "SessionMessagePage" WHERE "id" = ANY($1)"#).bind(&ids).execute(&mut *c).await?;
+                sqlx::query(r#"DELETE FROM "SessionMessageLocalId" WHERE "sessionId" = $1 AND "seq" < $2"#).bind(&s).bind(before).execute(&mut *c).await?;
+                Ok(())
+            })
+        })
+        .await?;
+        cache_evict(app, &keys);
+    }
+    let mut rows = 0;
+    loop {
+        let n = sqlx::query(
+            r#"DELETE FROM "SessionMessage" WHERE "id" IN (
+                   SELECT "id" FROM "SessionMessage" WHERE "sessionId" = $1 AND "seq" < $2 ORDER BY "seq" LIMIT $3)"#,
+        )
+        .bind(sid)
+        .bind(before)
+        .bind(TRUNCATE_ROWS)
+        .execute(&app.pool)
+        .await?
+        .rows_affected();
+        rows += n;
+        if n < TRUNCATE_ROWS as u64 {
+            return Ok(rows);
+        }
+    }
 }
 
 /// Finishes a `pending` page under its stored key: PUTs it again if the object is
@@ -694,6 +806,7 @@ async fn offload_session(app: &App, sid: &str) -> anyhow::Result<()> {
     let last: Option<i32> = sqlx::query_scalar(r#"SELECT max("endSeq") FROM "SessionMessagePage" WHERE "sessionId" = $1"#).bind(sid).fetch_one(&app.pool).await?;
     let mut last_end = last.unwrap_or(0);
     loop {
+        let _lock = session_lock(app, sid).await;
         let cutoff = cutoff_ms(c);
         let fetched: Vec<PageRow> = sqlx::query(&format!(
             r#"SELECT {} FROM "SessionMessage" WHERE "sessionId" = $1 AND "seq" > $2 ORDER BY "seq", "id" LIMIT $3"#,
@@ -821,6 +934,7 @@ async fn recover_pending(app: &App) -> anyhow::Result<()> {
         .map(page_rec)
         .collect();
     for p in pending {
+        let Some(_lock) = page_lock(app, &p).await? else { continue };
         if let Err(e) = finish_page(app, &p).await {
             tracing::warn!(module = "history", "pending page {} not finished: {}", p, e);
         }
@@ -838,6 +952,7 @@ async fn recover_pending(app: &App) -> anyhow::Result<()> {
 async fn retain_session(app: &App, sid: &str) -> anyhow::Result<()> {
     let c = cfg(app);
     loop {
+        let _lock = session_lock(app, sid).await;
         let next: Vec<PageRec> =
             sqlx::query(&format!(r#"SELECT {} FROM "SessionMessagePage" WHERE "sessionId" = $1 AND "state" <> 'offloaded' ORDER BY "startSeq""#, PAGE_COLS))
                 .bind(sid)
@@ -1020,6 +1135,7 @@ async fn verify_sample(app: &App) -> anyhow::Result<()> {
         pages.extend(more);
     }
     for p in pages {
+        let Some(_lock) = page_lock(app, &p).await? else { continue };
         let check = if p.state == "offloaded" {
             match check_object(app, &p).await? {
                 Ok(_) => Check::Ok,

@@ -119,6 +119,8 @@ class SessionInfoScreenTest {
         override suspend fun cleanupWorktree(session: Session, confirm: suspend () -> Boolean) {
             if (cleanupAnswer != null) calls += "cleanup:${confirm()}"
         }
+        var clear = OpResult(true)
+        override suspend fun clearOlderHistory(session: Session): OpResult = clear.also { calls += "clear:${session.id}" }
         override suspend fun delete(session: Session): OpResult = OpResult(true).also { calls += "delete:${session.id}" }
         override suspend fun resume(machineId: String, sessionId: String, metadata: SessionMetadata?, texts: ResumeTexts): ResumeOutcome =
             ResumeOutcome.Resumed("resumed").also { calls += "resume" }
@@ -543,6 +545,25 @@ class SessionInfoScreenTest {
         rule.waitForIdle()
         rule.onNodeWithText("agent gone").assertExists()
         assertEquals(0, left)
+    }
+
+    @Test
+    fun clearingOlderHistoryAsksFirstAndStaysHere() {
+        val fakes = Fakes()
+        show(claudeSession().copy(seq = 5_000), fakes = fakes)
+        rule.node(SessionInfoTags.CLEAR_HISTORY).performClick()
+        assertEquals(emptyList<String>(), fakes.calls)
+        rule.onNode(hasText("Clear History") and hasClickAction() and hasAnyAncestor(isDialog())).performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("clear:session-0123456789-abcdef"), fakes.calls)
+        rule.onNodeWithText("Older history was deleted.").assertExists()
+        assertEquals(0, left)
+    }
+
+    @Test
+    fun aShortSessionHasNoOlderHistoryToClear() {
+        show(claudeSession().copy(seq = 200))
+        tagged(SessionInfoTags.CLEAR_HISTORY).assertCountEquals(0)
     }
 
     @Test

@@ -61,6 +61,7 @@ object SessionInfoTags {
     const val PARENT = "sessionInfo.parent"
     const val ARCHIVE = "sessionInfo.archive"
     const val LEAVE_TASK = "sessionInfo.leaveTask"
+    const val CLEAR_HISTORY = "sessionInfo.clearHistory"
     const val DELETE = "sessionInfo.delete"
     const val OUTDATED = "sessionInfo.outdated"
     const val SESSION_ID = "sessionInfo.sessionId"
@@ -127,6 +128,9 @@ interface SessionInfoControls {
 
     /** sessionDelete, after a best-effort kill of a session still running. */
     suspend fun delete(session: Session): OpResult
+
+    /** Deletes all but the newest messages for good; the agent keeps its own transcript. */
+    suspend fun clearOlderHistory(session: Session): OpResult = OpResult(false)
 
     /** maybeCleanupWorktree, before an archive or delete: [confirm] asks whether to delete the worktree. */
     suspend fun cleanupWorktree(session: Session, confirm: suspend () -> Boolean) {}

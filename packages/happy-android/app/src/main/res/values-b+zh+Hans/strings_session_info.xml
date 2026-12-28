@@ -2,4 +2,10 @@
 <resources>
     <string name="session_info_branch">分支</string>
     <string name="session_info_loading_delayed">加载会话详情所需的时间比预期长</string>
+    <string name="session_info_clear_history">清除较早的历史记录</string>
+    <string name="session_info_clear_history_subtitle">从 Happy 中永久删除较早的消息</string>
+    <string name="session_info_clear_history_warning">除最新的 %1$d 条消息外，所有消息（包括工具调用）都将从 Happy 服务器和您的设备中永久删除。此操作无法撤销。代理会保留自己的对话记录，因此它记住的内容不会改变。</string>
+    <string name="session_info_clear_history_action">清除历史记录</string>
+    <string name="session_info_clear_history_done">较早的历史记录已删除。</string>
+    <string name="session_info_clear_history_failed">无法清除历史记录</string>
 </resources>

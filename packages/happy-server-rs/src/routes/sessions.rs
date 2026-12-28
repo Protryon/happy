@@ -7,7 +7,7 @@ use crate::h;
 use crate::http::{HResult, Reply, Req, Router};
 use crate::models::{Message, Session, SESSION_COLS};
 use crate::util::{cuid, naive_to_ms, node_b64_decode};
-use crate::zod::{coerce_number, object, string};
+use crate::zod::{coerce_number, number, object, string};
 use serde_json::{json, Value};
 use sqlx::Row;
 use std::sync::Arc;
@@ -47,6 +47,12 @@ pub fn register(r: &mut Router) {
         .params(object(vec![("sessionId", string())]))
         .auth()
         .handle(h!(delete));
+
+    r.post("/v1/sessions/:sessionId/truncate")
+        .params(object(vec![("sessionId", string())]))
+        .body(object(vec![("beforeSeq", number().int().min(1.0))]))
+        .auth()
+        .handle(h!(truncate));
 }
 
 pub async fn find_session(app: &App, id: &str, uid: &str) -> anyhow::Result<Option<Session>> {
@@ -236,6 +242,47 @@ async fn delete(app: Arc<App>, req: Req) -> HResult {
         return Reply::code(404, json!({"error": "Session not found or not owned by user"}));
     }
     Reply::json(json!({"success": true}))
+}
+
+/// How long a truncation may hold its request; past this it goes on without it.
+const TRUNCATE_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Deletes the messages with seq below `beforeSeq` for good (Rust server only).
+/// The session, its seqs and the agent's own transcript are untouched. `done`
+/// is false when the deletion is still running.
+async fn truncate(app: Arc<App>, req: Req) -> HResult {
+    let sid = req.param("sessionId");
+    let Some(session) = find_session(&app, &sid, &req.user_id).await? else {
+        return Reply::code(404, json!({"error": "Session not found"}));
+    };
+    let before = req.body_field("beforeSeq").and_then(|v| v.as_f64()).unwrap_or(0.0);
+    // At least the newest message stays.
+    if before > session.seq as f64 {
+        return Reply::code(400, json!({"error": "beforeSeq is past the newest message"}));
+    }
+    let before = before as i32;
+    let uid = req.user_id.clone();
+    let work = tokio::spawn(async move {
+        let rows = match crate::history::truncate(&app, &sid, before).await {
+            Ok(n) => n,
+            Err(e) => {
+                tracing::error!(module = "session-truncate", "session {} before seq {}: {:#}", sid, before, e);
+                return Err(e);
+            }
+        };
+        tracing::info!(module = "session-truncate", "session {}: {} message rows before seq {} deleted", sid, rows, before);
+        let seq = crate::db::allocate_user_seq_pool(&app.pool, &uid).await?;
+        app.hub.emit_update(&uid, events::truncate_session_update(seq, &sid, before), Filter::UserScopedOnly, None);
+        Ok(())
+    });
+    let done = match tokio::time::timeout(TRUNCATE_WAIT, work).await {
+        Ok(r) => {
+            r??;
+            true
+        }
+        Err(_) => false,
+    };
+    Reply::json(json!({"success": true, "done": done}))
 }
 
 /// `sessionDelete`: SERIALIZABLE transaction, then (not awaited) the update and
