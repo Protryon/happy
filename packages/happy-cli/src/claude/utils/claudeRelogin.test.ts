@@ -74,6 +74,20 @@ describe('createClaudeRelogin', () => {
         expect(notices).toEqual([]);
     });
 
+    it('names the account the session runs under', async () => {
+        const login = createClaudeRelogin({
+            executable,
+            env: { PATH: process.env.PATH, RUNS: join(dir, 'runs') },
+            accountLabel: 'Work',
+            reply: (text) => replies.push(text),
+            notice: (text) => notices.push(text),
+        });
+        login.start('fallback');
+        await vi.waitFor(() => expect(replies[0]).toContain('[Sign in to Claude (Work)]'), 5000);
+        login.submit(GOOD);
+        await vi.waitFor(() => expect(replies[1]).toContain('Claude (Work) is signed in again'), 5000);
+    });
+
     it('gives a new link when the code is refused', async () => {
         const login = relogin();
         login.start('fallback');

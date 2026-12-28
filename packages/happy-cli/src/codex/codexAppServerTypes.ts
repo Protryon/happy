@@ -306,6 +306,28 @@ export interface ModelListResponse {
     nextCursor: string | null;
 }
 
+// --- account sign-in (codex-rs app-server protocol v2), the fields Happy reads ---
+
+export interface CodexAccountStatus {
+    account: { type: string } | null;
+    /** False when the configured model provider does not use an OpenAI login. */
+    requiresOpenaiAuth: boolean;
+}
+
+/** `account/login/start` with `chatgptDeviceCode`. */
+export interface CodexDeviceLogin {
+    loginId: string;
+    verificationUrl: string;
+    userCode: string;
+}
+
+/** `account/login/completed` */
+export interface AccountLoginCompleted {
+    loginId: string | null;
+    success: boolean;
+    error: string | null;
+}
+
 // --- account/rateLimits (codex-rs app-server protocol v2), the fields Happy reads ---
 
 export interface RateLimitWindow {

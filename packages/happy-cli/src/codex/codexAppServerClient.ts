@@ -32,6 +32,9 @@ import type {
     ModelListResponse,
     GetAccountRateLimitsParams,
     GetAccountRateLimitsResponse,
+    AccountLoginCompleted,
+    CodexAccountStatus,
+    CodexDeviceLogin,
     RateLimitSnapshot,
     RollbackConversationParams,
     RollbackConversationResponse,
@@ -266,6 +269,7 @@ export class CodexAppServerClient {
     private eventHandler: ((msg: EventMsg) => void) | null = null;
     private approvalHandler: ApprovalHandler | null = null;
     private rateLimitsHandler: ((snapshot: RateLimitSnapshot) => void) | null = null;
+    private loginCompletedHandler: ((result: AccountLoginCompleted) => void) | null = null;
 
     constructor(sandboxConfig?: SandboxConfig, envOverlay: Record<string, string> = {}) {
         this.sandboxConfig = sandboxConfig;
@@ -299,6 +303,11 @@ export class CodexAppServerClient {
     /** Codex's rolling plan-limit updates (`account/rateLimits/updated`). */
     setRateLimitsHandler(handler: (snapshot: RateLimitSnapshot) => void): void {
         this.rateLimitsHandler = handler;
+    }
+
+    /** A sign-in from `startDeviceLogin` ended (`account/login/completed`). */
+    setLoginCompletedHandler(handler: (result: AccountLoginCompleted) => void): void {
+        this.loginCompletedHandler = handler;
     }
 
     private extractTurnId(params: any): string | null {
@@ -914,6 +923,16 @@ export class CodexAppServerClient {
         });
         logger.debug('[CodexAppServer] Thread forked:', opts.threadId, '->', this._threadId);
         return { threadId: result.thread.id, model: result.model, thread: result.thread };
+    }
+
+    /** What Codex is signed in with (`account/read`). */
+    async readAccount(): Promise<CodexAccountStatus> {
+        return await this.request('account/read', {}) as CodexAccountStatus;
+    }
+
+    /** Starts a ChatGPT sign-in finished on another device; it drops any before it. */
+    async startDeviceLogin(): Promise<CodexDeviceLogin> {
+        return await this.request('account/login/start', { type: 'chatgptDeviceCode' }) as CodexDeviceLogin;
     }
 
     /**
@@ -1639,6 +1658,11 @@ export class CodexAppServerClient {
 
         if (method === 'account/rateLimits/updated') {
             if (params?.rateLimits) this.rateLimitsHandler?.(params.rateLimits);
+            return;
+        }
+
+        if (method === 'account/login/completed') {
+            this.loginCompletedHandler?.(params);
             return;
         }
 

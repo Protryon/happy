@@ -54,6 +54,8 @@ import {
 } from './codexPrompt';
 import { discoverCodexSkillCommands } from './codexSkills';
 import { CodexRemoteModeState } from './remoteModeState';
+import { isLoginCommand } from '@/claude/utils/claudeRelogin';
+import { createCodexRelogin, isCodexAuthError } from './codexRelogin';
 import { agentAccountMetadata, sessionAgentAccount } from '@/agentAccounts/agentAccounts';
 import {
     codexGoalActionCapabilities,
@@ -319,6 +321,24 @@ export async function runCodex(opts: {
             usageLimits: { capturedAt: Date.now(), windows },
         }));
     };
+    // The login failed on the last turn; the sign-in link has its own push.
+    let loginFailed = false;
+    const relogin = createCodexRelogin({
+        client: {
+            readAccount: () => client.readAccount(),
+            startDeviceLogin: () => client.startDeviceLogin(),
+        },
+        accountLabel: agentAccount?.label,
+        reply: (markdown) => session.sendSessionProtocolMessage(usageReplyEnvelope(markdown)),
+        notice: (text) => session.sendSessionEvent({ type: 'message', message: text }),
+        onLink: () => api.push().sendSessionNotification({
+            kind: 'question',
+            title: 'Codex needs you to sign in',
+            metadata: session.getMetadata(),
+            data: { sessionId: session.sessionId, type: 'login', provider: 'codex' },
+        }),
+    });
+
     // `/usage`: answered here, never sent to Codex. A fresh read when Codex
     // answers, else the last limits it reported.
     const replyWithUsage = async () => {
@@ -380,6 +400,12 @@ export async function runCodex(opts: {
     const handleUserMessage = createSerialAsyncHandler<UserMessage>(async (message) => {
         if (isUsageCommand(message.content.text)) {
             void replyWithUsage();
+            return;
+        }
+        if (isLoginCommand(message.content.text)) {
+            void relogin.start(client?.isConnected
+                ? 'This session cannot sign in from the app: Codex uses an API key or another provider, or refused to start a sign-in. Check `codex login` on the host.'
+                : 'Codex is still starting. Try /login again in a moment.', { fresh: true });
             return;
         }
         const attachmentsForThisMessage = await session.drainAttachmentsForUserMessage();
@@ -459,6 +485,7 @@ export async function runCodex(opts: {
 
     const sendReady = () => {
         session.sendSessionEvent({ type: 'ready' });
+        if (loginFailed) return;
         try {
             api.push().sendSessionNotification({
                 kind: 'done',
@@ -649,6 +676,8 @@ export async function runCodex(opts: {
 
     client = new CodexAppServerClient(sandboxConfig, agentAccount?.env);
 
+    client.setLoginCompletedHandler(relogin.completed);
+
     permissionHandler = new CodexPermissionHandler(session);
     // Drop any permission requests left in agent state from a previous CLI
     // process that died while a tool prompt was open — see the matching
@@ -805,7 +834,12 @@ export async function runCodex(opts: {
             const failure = describeCodexFailure(msg);
             if (failure) {
                 messageBuffer.addMessage(`Task failed: ${failure}`, 'status');
-                session.sendSessionEvent({ type: 'message', message: `Codex error: ${failure}` });
+                if (isCodexAuthError((msg as any).error)) {
+                    loginFailed = true;
+                    void relogin.start(`Codex error: ${failure}`);
+                } else {
+                    session.sendSessionEvent({ type: 'message', message: `Codex error: ${failure}` });
+                }
             } else {
                 messageBuffer.addMessage('Task completed', 'status');
             }
@@ -820,6 +854,7 @@ export async function runCodex(opts: {
         }
 
         if (msg.type === 'task_started') {
+            loginFailed = false;
             if (!thinking) {
                 logger.debug('thinking started');
                 thinking = true;

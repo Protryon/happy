@@ -690,6 +690,7 @@ export async function runClaude(credentials: Credentials, options: StartOptions 
     const relogin = createClaudeRelogin({
         executable: resolveGlobalClaudeExecutable(),
         env: { ...process.env, ...options.claudeEnvVars },
+        accountLabel: agentAccount?.label,
         reply: (markdown) => session.sendSessionProtocolMessage(usageReplyEnvelope(markdown)),
         notice: (text) => session.sendSessionEvent({ type: 'message', message: text }),
         onLink: () => api.push().sendSessionNotification({

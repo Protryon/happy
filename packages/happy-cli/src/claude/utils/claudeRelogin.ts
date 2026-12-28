@@ -56,6 +56,8 @@ export function createClaudeRelogin(opts: {
     /** The Claude Code executable; `claude` from PATH when unknown. */
     executable: string | undefined;
     env: NodeJS.ProcessEnv;
+    /** The `happy account` this session runs under, when not the machine's own. */
+    accountLabel?: string;
     /** A markdown reply in the chat. */
     reply: (markdown: string) => void;
     /** A plain notice, for when no link can be offered. */
@@ -63,10 +65,11 @@ export function createClaudeRelogin(opts: {
     /** A link has just been posted. */
     onLink?: () => void;
 }): ClaudeRelogin {
+    const name = opts.accountLabel ? `Claude (${opts.accountLabel})` : 'Claude';
     let current: SignIn | null = null;
 
     const postLink = (link: string): void => opts.reply([
-        `**[Sign in to Claude](${link})**`,
+        `**[Sign in to ${name}](${link})**`,
         'Open the link, sign in, then copy the code it shows and send it here as a message.',
     ].join('\n\n'));
 
@@ -127,7 +130,7 @@ export function createClaudeRelogin(opts: {
             current = null;
             logger.debug(`[relogin] claude auth login ended with ${status}`);
             if (status === 0) {
-                opts.reply('Claude is signed in again. If your last message went unanswered, send it again.');
+                opts.reply(`${name} is signed in again. If your last message went unanswered, send it again.`);
             } else if (login.submitted) {
                 opts.reply('Claude did not accept that code. Here is a new link, since each one works only once.');
                 start(fallback);
