@@ -468,6 +468,7 @@ describe('CodexAppServerClient sandbox integration', () => {
         const resumeRequest = secondProcessRequests.find((msg) => msg.method === 'thread/resume');
         expect(resumeRequest?.params).toEqual(expect.objectContaining({
             threadId: 'thread-1',
+            excludeTurns: true,
             model: 'gpt-test',
             cwd: '/tmp/project',
             approvalPolicy: 'on-request',
