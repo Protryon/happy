@@ -390,6 +390,27 @@ class LiveUpdatesTest {
     }
 
     @Test
+    fun aDatabaseStallBoundsTheSocketBacklogAndReconnectCatchesUp() {
+        server.appendMessage("s1", text(1))
+        h.startAndSync()
+        store.transaction {
+            // Hold the writer while the first update waits to be stored.
+            val queued = server.appendMessage("s1", text(2))
+            server.emitUpdate(server.newMessageBody("s1", queued))
+            repeat(256) { server.emitEphemeral(buildJsonObject { put("type", "activity"); put("id", "s1") }) }
+            eventually(message = "socket paused for backlog") { h.account.connectionStatus.value == ConnectionStatus.ERROR }
+            server.appendMessage("s1", text(3)) // no socket delivery
+        }
+        eventually(message = "reconnected and caught up") {
+            h.account.connectionStatus.value == ConnectionStatus.CONNECTED && store.messagesSeq("s1") == 3L
+        }
+        assertEquals(listOf(1L, 2L, 3L), store.messages("s1").map { it.seq })
+        val live = server.appendMessage("s1", text(4))
+        server.emitUpdate(server.newMessageBody("s1", live))
+        eventually(message = "live again") { store.messagesSeq("s1") == 4L }
+    }
+
+    @Test
     fun aReconnectRunsTheDeltaSync() {
         h.startAndSync()
         server.addSession("s2", updatedAt = 900)

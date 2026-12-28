@@ -151,7 +151,7 @@ class AccountSync(
             }
         }
         scope.launch {
-            for (event in socket.events) {
+            socket.events.collect { event ->
                 try {
                     when (event) {
                         SocketEvent.Connected -> onConnected()

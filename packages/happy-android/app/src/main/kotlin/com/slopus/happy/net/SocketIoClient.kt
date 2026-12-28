@@ -8,10 +8,14 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
@@ -60,9 +64,9 @@ class SocketIoException(message: String) : IOException(message)
  * test against the wire format directly.
  *
  * Heartbeat replies and acknowledgements are answered on OkHttp's reader
- * thread, so a slow consumer never delays a pong. Everything else is
- * delivered in order through [events], which never drops: a live update
- * lost here is a message the user does not see.
+ * thread, so a slow consumer never delays a pong. Deliver events in order.
+ * If the consumer falls too far behind, reconnect for the normal delta sync
+ * instead of retaining an unbounded stream of encrypted payloads.
  */
 class SocketIoClient(
     private val client: OkHttpClient,
@@ -75,10 +79,15 @@ class SocketIoClient(
     private val statusState = MutableStateFlow(ConnectionStatus.DISCONNECTED)
     val status: StateFlow<ConnectionStatus> = statusState.asStateFlow()
 
-    private val eventChannel = Channel<SocketEvent>(Channel.UNLIMITED)
+    private data class QueuedEvent(val event: SocketEvent, val chars: Int)
+    private val eventChannel = Channel<QueuedEvent>(MAX_QUEUED_EVENTS)
+    private val queuedChars = MutableStateFlow(0L)
 
-    /** Every connect and every server event, in arrival order. One consumer. */
-    val events: kotlinx.coroutines.channels.ReceiveChannel<SocketEvent> get() = eventChannel
+    /** One consumer. Release each event's budget as it leaves the queue. */
+    val events: Flow<SocketEvent> = eventChannel.receiveAsFlow().map { item ->
+        queuedChars.update { it - item.chars }
+        item.event
+    }
 
     private val nextAckId = AtomicLong()
     private val pendingAcks = ConcurrentHashMap<Long, CompletableDeferred<List<JsonElement>>>()
@@ -95,7 +104,7 @@ class SocketIoClient(
         @Volatile var handshake: EngineIoHandshake? = null
 
         override fun onMessage(webSocket: WebSocket, text: String) {
-            if (current !== this) return
+            if (current !== this || closed.isCompleted) return
             lastPacketAt = System.nanoTime()
             when (val packet = EngineIoPacket.decode(text)) {
                 is EngineIoPacket.Open -> {
@@ -104,28 +113,41 @@ class SocketIoClient(
                 }
                 EngineIoPacket.Ping -> webSocket.send(EngineIoPacket.Pong.encode())
                 EngineIoPacket.Close -> fail(SocketIoException("Server closed the connection"))
-                is EngineIoPacket.Message -> onSocketIo(SocketIoPacket.decode(packet.payload) ?: return)
+                is EngineIoPacket.Message -> onSocketIo(SocketIoPacket.decode(packet.payload) ?: return, text.length)
                 EngineIoPacket.Pong, EngineIoPacket.Noop, null -> Unit
             }
         }
 
-        private fun onSocketIo(packet: SocketIoPacket) {
+        private fun onSocketIo(packet: SocketIoPacket, chars: Int) {
             when (packet) {
                 is SocketIoPacket.Connect -> {
                     connected = true
                     attempt = 0
                     wakeUp.tryReceive()
                     statusState.value = ConnectionStatus.CONNECTED
-                    eventChannel.trySend(SocketEvent.Connected)
+                    queue(SocketEvent.Connected, chars)
                 }
                 is SocketIoPacket.ConnectError -> {
                     val reason = (packet.payload as? JsonObject)?.get("message")?.jsonPrimitive?.contentOrNull
                     fail(SocketIoException("Connection refused: ${reason ?: "unknown reason"}"))
                 }
                 SocketIoPacket.Disconnect -> fail(SocketIoException("Server disconnected the socket"))
-                is SocketIoPacket.Event -> eventChannel.trySend(SocketEvent.Message(packet.name, packet.arguments.firstOrNull()))
+                is SocketIoPacket.Event -> queue(SocketEvent.Message(packet.name, packet.arguments.firstOrNull()), chars)
                 is SocketIoPacket.Ack -> pendingAcks.remove(packet.id)?.complete(packet.arguments)
             }
+        }
+
+        private fun queue(event: SocketEvent, chars: Int) {
+            // Count small events too. Keep the frame that fills the budget,
+            // then stop this socket before it can enqueue another one.
+            val weight = maxOf(chars, MAX_QUEUED_CHARS / MAX_QUEUED_EVENTS)
+            queuedChars.update { it + weight }
+            if (eventChannel.trySend(QueuedEvent(event, weight)).isFailure) {
+                queuedChars.update { it - weight }
+            } else if (queuedChars.value < MAX_QUEUED_CHARS) {
+                return
+            }
+            fail(SocketIoException("Socket event backlog full"))
         }
 
         override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
@@ -220,6 +242,8 @@ class SocketIoClient(
 
     private suspend fun runLoop(): Nothing {
         while (true) {
+            // Let writes catch up before adding another handshake and resync.
+            queuedChars.first { it <= MAX_QUEUED_CHARS / 2 }
             val failure = runConnection()
             statusState.value = if (failure != null) ConnectionStatus.ERROR else ConnectionStatus.DISCONNECTED
             attempt++
@@ -268,6 +292,8 @@ class SocketIoClient(
     }
 
     private companion object {
+        const val MAX_QUEUED_EVENTS = 256
+        const val MAX_QUEUED_CHARS = 8 * 1024 * 1024
         const val WATCHDOG_TICK_MS = 1_000L
         const val STATUS_SETTLE_MS = 50L
     }

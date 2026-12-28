@@ -113,15 +113,46 @@ class SocketIoClientTest {
         val client = client()
         client.connect()
         withTimeout(5_000) { client.status.first { it == ConnectionStatus.CONNECTED } }
-        assertEquals(SocketEvent.Connected, client.events.receive())
+        assertEquals(SocketEvent.Connected, client.events.first())
         assertEquals("user-scoped", server.socketAuths.single()["clientType"]!!.jsonPrimitive.content)
         assertEquals("android/test", server.requestsTo("/v1/updates/").single().headers["X-Happy-Client"])
 
         repeat(3) { server.emitEphemeral(buildJsonObject { put("type", "activity"); put("n", it) }) }
-        val received = (0 until 3).map { (client.events.receive() as SocketEvent.Message).payload!!.jsonObject["n"]!!.jsonPrimitive.content }
+        val received = (0 until 3).map { (client.events.first() as SocketEvent.Message).payload!!.jsonObject["n"]!!.jsonPrimitive.content }
         assertEquals(listOf("0", "1", "2"), received)
         client.disconnect()
         assertEquals(ConnectionStatus.DISCONNECTED, client.status.value)
+    }
+
+    @Test
+    fun aStalledConsumerGetsItsQueuedEventsInOrderThenAResync() = runBlocking {
+        checkBacklog(256, "")
+    }
+
+    @Test
+    fun largeEventsFillTheBudgetBeforeTheCountLimit() = runBlocking {
+        checkBacklog(3, "x".repeat(3 * 1024 * 1024))
+    }
+
+    private suspend fun checkBacklog(count: Int, data: String) {
+        val client = client()
+        client.connect()
+        withTimeout(10_000) {
+            assertEquals(SocketEvent.Connected, client.events.first())
+            repeat(count) { n -> server.emitEphemeral(buildJsonObject { put("n", n); put("data", data) }) }
+            // Nothing is reading events while the socket fills up.
+            client.status.first { it == ConnectionStatus.ERROR }
+            assertEquals(1, server.socketAuths.size)
+            repeat(count) { n ->
+                val event = client.events.first() as SocketEvent.Message
+                assertEquals(n.toString(), event.payload!!.jsonObject["n"]!!.jsonPrimitive.content)
+            }
+            assertEquals(SocketEvent.Connected, client.events.first())
+            assertEquals(2, server.socketAuths.size)
+            server.emit("ephemeral", JsonPrimitive("live"))
+            assertEquals(SocketEvent.Message("ephemeral", JsonPrimitive("live")), client.events.first())
+        }
+        client.disconnect()
     }
 
     @Test
@@ -176,9 +207,9 @@ class SocketIoClientTest {
     fun reconnectsAfterADropAndSaysSoAgain() = runBlocking {
         val client = client()
         client.connect()
-        assertEquals(SocketEvent.Connected, withTimeout(5_000) { client.events.receive() })
+        assertEquals(SocketEvent.Connected, withTimeout(5_000) { client.events.first() })
         server.dropSockets()
-        assertEquals(SocketEvent.Connected, withTimeout(5_000) { client.events.receive() })
+        assertEquals(SocketEvent.Connected, withTimeout(5_000) { client.events.first() })
         assertEquals(2, server.socketAuths.size)
         client.disconnect()
     }
