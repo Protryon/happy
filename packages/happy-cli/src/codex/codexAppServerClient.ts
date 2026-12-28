@@ -862,6 +862,9 @@ export class CodexAppServerClient {
         const defaults = this.threadDefaults ?? {};
         const params: ResumeConversationParams = {
             threadId,
+            // Happy already has the chat. Hydrating every turn just to read
+            // the thread id and model can take longer than the RPC timeout.
+            excludeTurns: true,
             model: opts?.model ?? defaults.model ?? null,
             modelProvider: null,
             cwd: opts?.cwd ?? defaults.cwd ?? process.cwd(),
