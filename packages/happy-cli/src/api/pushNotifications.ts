@@ -253,10 +253,14 @@ export class PushNotificationClient {
      */
     sendSessionNotification(params: {
         kind: SessionNotificationKind
+        /** Instead of the kind's own title. */
+        title?: string
         metadata: Metadata | null | undefined
         data?: Record<string, any>
     }): void {
-        const { title, body } = getSessionNotificationCopy(params.kind, params.metadata)
+        const copy = getSessionNotificationCopy(params.kind, params.metadata)
+        const title = params.title ?? copy.title
+        const body = copy.body
         const sessionTitle = getSessionNotificationBody(params.metadata)
         const url = getSessionNotificationUrl(params.data)
         const payloadData = {

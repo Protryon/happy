@@ -62,6 +62,8 @@ export async function claudeRemote(opts: {
     onThinkingChange?: (thinking: boolean) => void,
     onMessage: (message: SDKMessage) => void,
     onCompletionEvent?: (message: string) => void,
+    /** Claude's own login failed; `message` says so. Without this it goes to onCompletionEvent. */
+    onAuthFailed?: (message: string) => void,
     onSessionReset?: () => void,
     onSDKMetadata?: (metadata: { tools?: string[]; slashCommands?: string[]; mcpServers?: { name: string; status: string }[]; skills?: string[]; model?: string }) => void,
     /** Per-turn plan rate-limit delta; the launcher merges it into agent state. */
@@ -343,7 +345,7 @@ export async function claudeRemote(opts: {
             const authMessage = claudeProviderAuthMessage(message);
             if (authMessage && !providerAuthFailed) {
                 providerAuthFailed = true;
-                opts.onCompletionEvent?.(authMessage);
+                (opts.onAuthFailed ?? opts.onCompletionEvent)?.(authMessage);
             }
             logger.debugLargeJson(`[claudeRemote] Message ${message.type}`, message);
 

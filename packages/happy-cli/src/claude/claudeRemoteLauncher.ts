@@ -340,6 +340,17 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
             abortFuture = new Future<void>();
             let modeHash: string | null = null;
             let mode: EnhancedMode | null = null;
+            // After a failed login the next message gets a new Claude process,
+            // which reads whatever login is there by then.
+            let authFailed = false;
+            const reportAuthFailure = (message: string): void => {
+                authFailed = true;
+                if (session.onAuthFailed) {
+                    session.onAuthFailed(message);
+                } else {
+                    session.client.sendSessionEvent({ type: 'message', message });
+                }
+            };
 
             // A message sent while Claude works goes into the running turn, so
             // Claude reads it at its next step. It waits for the turn to end
@@ -377,8 +388,8 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
 
                         // Check if mode has changed
                         if (msg) {
-                            if (!held && ((modeHash && msg.hash !== modeHash) || msg.isolate)) {
-                                logger.debug('[remote]: mode has changed, pending message');
+                            if (!held && ((modeHash && msg.hash !== modeHash) || msg.isolate || authFailed)) {
+                                logger.debug('[remote]: mode has changed or login failed, pending message');
                                 pending = msg;
                                 return null;
                             }
@@ -436,6 +447,7 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
                         logger.debug(`[remote]: Completion event: ${message}`);
                         session.client.sendSessionEvent({ type: 'message', message });
                     },
+                    onAuthFailed: reportAuthFailure,
                     onSessionReset: () => {
                         logger.debug('[remote]: Session reset');
                         session.clearSessionId();
@@ -474,11 +486,18 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
                 }
             } catch (e) {
                 logger.debug('[remote]: launch error', e);
+                // A Claude whose login failed exits with an error once it is
+                // replaced. The user already knows about the login.
+                if (authFailed) continue;
                 if (!exitReason) {
                     const authMessage = claudeProviderAuthErrorMessage(e);
                     if (authMessage) await messageQueue.flush();
                     session.client.closeClaudeSessionTurn('failed');
-                    session.client.sendSessionEvent({ type: 'message', message: authMessage ?? launchFailureMessage(e) });
+                    if (authMessage) {
+                        reportAuthFailure(authMessage);
+                    } else {
+                        session.client.sendSessionEvent({ type: 'message', message: launchFailureMessage(e) });
+                    }
                     continue;
                 }
             } finally {

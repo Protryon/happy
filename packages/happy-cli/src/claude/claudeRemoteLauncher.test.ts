@@ -98,6 +98,33 @@ describe('claudeRemoteLauncher provider auth', () => {
         expect(claudeRemote).toHaveBeenCalledTimes(2);
     });
 });
+describe('claudeRemoteLauncher after a failed login', () => {
+    beforeEach(() => { vi.mocked(claudeRemote).mockReset(); });
+
+    it('hands the failure over and gives the next message a new Claude process', async () => {
+        const { session, stop } = fixture();
+        const onAuthFailed = vi.fn();
+        const sent = ['first', 'again'].map(message => ({ message, mode: { permissionMode: 'default' }, hash: 'same', isolate: false, attachments: [] }));
+        (session.queue as any).waitForMessagesAndGetAsString = vi.fn(async () => sent.shift() ?? null);
+        const queries: unknown[][] = [];
+        vi.mocked(claudeRemote).mockImplementation(async opts => {
+            const received: unknown[] = [];
+            queries.push(received);
+            for (let next = await opts.nextMessage(); next; next = await opts.nextMessage()) {
+                received.push(next.message);
+                if (queries.length === 1) opts.onAuthFailed?.(CLAUDE_LOGIN_EXPIRED_MESSAGE);
+            }
+            // As the real one does when its input ends after a failed login.
+            if (queries.length === 1) throw new Error('Claude Code process exited with code 1');
+            stop();
+        });
+        await claudeRemoteLauncher({ ...session, onAuthFailed } as any);
+        expect(queries).toEqual([['first'], ['again']]);
+        expect(onAuthFailed).toHaveBeenCalledExactlyOnceWith(CLAUDE_LOGIN_EXPIRED_MESSAGE);
+        expect(session.client.sendSessionEvent).not.toHaveBeenCalled();
+    });
+});
+
 describe('claudeRemoteLauncher model switches', () => {
     beforeEach(() => { vi.mocked(claudeRemote).mockReset(); });
 

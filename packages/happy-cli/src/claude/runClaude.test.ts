@@ -140,6 +140,7 @@ async function startRemoteRunClaudeHarness(opts: {
         downloadAndDecryptAttachment: vi.fn(),
         getMetadata: vi.fn(() => metadata),
         sendSessionEvent: vi.fn(),
+        sendSessionProtocolMessage: vi.fn(),
         updateAgentState,
         rpcHandlerManager: {
             registerHandler,
@@ -557,6 +558,18 @@ describe('runClaude remote JSONL scanner', () => {
         });
 
         await expect(promise).resolves.toEqual({ ok: true });
+        await harness.finish();
+    });
+
+    it('keeps a pasted Claude sign-in code out of the conversation', async () => {
+        const harness = await startRemoteRunClaudeHarness();
+        const client = harness.sessionClient;
+        const onMessage = client.onUserMessage.mock.calls[0][0];
+        await onMessage({ content: { text: `${'a'.repeat(30)}#${'b'.repeat(30)}` } });
+        expect(harness.loopOptions.messageQueue.queue).toEqual([]);
+        expect(JSON.stringify(client.sendSessionProtocolMessage.mock.calls)).toContain('/login');
+        await onMessage({ content: { text: 'hello' } });
+        expect(harness.loopOptions.messageQueue.queue).toEqual([expect.objectContaining({ message: 'hello' })]);
         await harness.finish();
     });
 

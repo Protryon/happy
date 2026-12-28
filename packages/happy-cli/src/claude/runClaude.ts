@@ -17,6 +17,8 @@ import { configuration } from '@/configuration';
 import { notifyDaemonSessionStarted } from '@/daemon/controlClient';
 import { consumeReconnectEnvironment } from '@/daemon/sessionEnvironment';
 import { initialMachineMetadata } from '@/daemon/run';
+import { createClaudeRelogin, isLoginCommand, isSignInCode } from '@/claude/utils/claudeRelogin';
+import { resolveGlobalClaudeExecutable } from '@/claude/sdk/globalClaude';
 import { agentAccountMetadata, sessionAgentAccount } from '@/agentAccounts/agentAccounts';
 import { startHappyServer } from '@/claude/utils/startHappyServer';
 import { startHookServer } from '@/claude/utils/startHookServer';
@@ -683,7 +685,35 @@ export async function runClaude(credentials: Credentials, options: StartOptions 
         session.trackAttachmentDownload(downloadPromise);
     });
 
+    // Claude's login can be renewed from the app: a link in the chat, and the
+    // code from the sign-in page sent back as a message.
+    const relogin = createClaudeRelogin({
+        executable: resolveGlobalClaudeExecutable(),
+        env: { ...process.env, ...options.claudeEnvVars },
+        reply: (markdown) => session.sendSessionProtocolMessage(usageReplyEnvelope(markdown)),
+        notice: (text) => session.sendSessionEvent({ type: 'message', message: text }),
+        onLink: () => api.push().sendSessionNotification({
+            kind: 'question',
+            title: 'Claude needs you to sign in',
+            metadata: session.getMetadata(),
+            data: { sessionId: session.sessionId, type: 'login', provider: 'claude' },
+        }),
+    });
+
     session.onUserMessage(async (message) => {
+        // Before anything else, so a sign-in code never reaches Claude. In
+        // local mode Claude Code has its own /login.
+        const text = message?.content?.text;
+        if (text && currentRunMode !== 'local') {
+            if (isSignInCode(text)) {
+                relogin.submit(text);
+                return;
+            }
+            if (isLoginCommand(text)) {
+                relogin.start('This session cannot sign in from the app: it uses an API key or another provider, or Claude Code could not be started. Check the Claude configuration on the host.');
+                return;
+            }
+        }
 
         // Stamp the prompt so the remote-mode JSONL scanner can dedupe
         // it later — the SDK is about to write this same text to disk
@@ -1000,6 +1030,7 @@ export async function runClaude(credentials: Credentials, options: StartOptions 
             currentSession = sessionInstance;
         },
         onAbort: resetCurrentModeDefaults,
+        onAuthFailed: relogin.start,
         mcpServers: {
             'happy': {
                 type: 'http' as const,

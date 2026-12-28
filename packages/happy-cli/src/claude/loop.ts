@@ -44,6 +44,7 @@ interface LoopOptions {
     sandboxConfig?: SandboxConfig
     onSessionReady?: (session: Session) => void
     onAbort?: () => void
+    onAuthFailed?: (message: string) => void
     /** Path to temporary settings file with SessionStart hook (required for session tracking) */
     hookSettingsPath: string
     /** JavaScript runtime to use for spawning Claude Code (default: 'node') */
@@ -69,6 +70,7 @@ export async function loop(opts: LoopOptions): Promise<number> {
         sandboxConfig: opts.sandboxConfig,
         onModeChange: opts.onModeChange,
         onAbort: opts.onAbort,
+        onAuthFailed: opts.onAuthFailed,
         hookSettingsPath: opts.hookSettingsPath,
         jsRuntime: opts.jsRuntime
     });

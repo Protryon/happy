@@ -20,6 +20,8 @@ export class Session {
     readonly sandboxConfig?: SandboxConfig;
     readonly _onModeChange: (mode: 'local' | 'remote') => void;
     readonly _onAbort?: () => void;
+    /** Claude's login failed. Takes over telling the user, `message` being the plain way to. */
+    readonly onAuthFailed?: (message: string) => void;
     /** Path to temporary settings file with SessionStart hook (required for session tracking) */
     readonly hookSettingsPath: string;
     /** JavaScript runtime to use for spawning Claude Code (default: 'node') */
@@ -48,6 +50,7 @@ export class Session {
         messageQueue: MessageQueue2<EnhancedMode>,
         onModeChange: (mode: 'local' | 'remote') => void,
         onAbort?: () => void,
+        onAuthFailed?: (message: string) => void,
         allowedTools?: string[],
         sandboxConfig?: SandboxConfig,
         /** Path to temporary settings file with SessionStart hook (required for session tracking) */
@@ -69,6 +72,7 @@ export class Session {
         this.sandboxConfig = opts.sandboxConfig;
         this._onModeChange = opts.onModeChange;
         this._onAbort = opts.onAbort;
+        this.onAuthFailed = opts.onAuthFailed;
         this.hookSettingsPath = opts.hookSettingsPath;
         this.jsRuntime = opts.jsRuntime ?? 'node';
 
