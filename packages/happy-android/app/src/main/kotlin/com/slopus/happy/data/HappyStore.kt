@@ -342,6 +342,12 @@ class HappyStore(@Volatile private var helper: SQLiteOpenHelper) {
             if (c.moveToFirst()) c.toSession() else null
         }
 
+    /** A live message needs only the key, even when the session has a large agent state. */
+    fun sessionDataKey(id: String): String? =
+        query("SELECT data_key FROM sessions WHERE id = ?", arrayOf(id)) { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        }
+
     fun sessionActivity(): List<ActivityRow> =
         query("SELECT id, active, active_at FROM sessions", null) { c ->
             buildList { while (c.moveToNext()) add(ActivityRow(c.getString(0), c.getInt(1) != 0, c.getLong(2))) }
@@ -391,9 +397,9 @@ class HappyStore(@Volatile private var helper: SQLiteOpenHelper) {
      * session are dropped.
      */
     fun insertMessages(sessionId: String, messages: List<MessageRecord>) = transaction {
-        if (messages.isEmpty() || session(sessionId) == null) return@transaction
+        if (messages.isEmpty()) return@transaction
+        val history = messageHistory(sessionId) ?: return@transaction
         writeMessages(sessionId, messages)
-        val history = messageHistory(sessionId)!!
         updateHistory(
             sessionId,
             oldest = if (history.isLoaded) history.oldestSeq else messages.minOf { it.seq },
@@ -403,9 +409,9 @@ class HappyStore(@Volatile private var helper: SQLiteOpenHelper) {
     }
 
     /**
-     * Stores a session's newest page, the first one a chat loads. The stored
-     * run becomes exactly this page; [hasOlder] says whether the server has
-     * more before it.
+     * Starts a contiguous run at the newest page, on first load or after
+     * a large gap. Previous rows stay cached outside the run until older
+     * paging reaches them again. No history is deleted.
      */
     fun applyNewestPage(sessionId: String, messages: List<MessageRecord>, hasOlder: Boolean) = transaction {
         val history = messageHistory(sessionId) ?: return@transaction
@@ -484,8 +490,8 @@ class HappyStore(@Volatile private var helper: SQLiteOpenHelper) {
     /** Whether the session stores a message before [seq]: a chat window that can widen without the network. */
     fun hasMessagesBefore(sessionId: String, seq: Long): Boolean =
         query(
-            "SELECT 1 FROM messages WHERE session_id = ? AND seq < ? LIMIT 1",
-            arrayOf(sessionId, seq.toString()),
+            "SELECT 1 FROM messages WHERE $CURRENT_RUN AND seq < ? LIMIT 1",
+            arrayOf(sessionId, sessionId, seq.toString()),
         ) { c -> c.moveToFirst() }
 
     /**
@@ -501,8 +507,8 @@ class HappyStore(@Volatile private var helper: SQLiteOpenHelper) {
         return query(
             "SELECT seq, CASE WHEN length(CAST(content AS BLOB)) <= ${StoredJson.MAX_READ_BYTES} " +
                 "THEN length(CAST(content AS BLOB)) ELSE 0 END " +
-                "FROM messages WHERE session_id = ? AND seq < ? ORDER BY seq DESC LIMIT ?",
-            arrayOf(sessionId, bound, count.coerceAtLeast(1).toString()),
+                "FROM messages WHERE $CURRENT_RUN AND seq < ? ORDER BY seq DESC LIMIT ?",
+            arrayOf(sessionId, sessionId, bound, count.coerceAtLeast(1).toString()),
         ) { c ->
             var start: Long? = null
             var bytes = 0L
@@ -538,11 +544,11 @@ class HappyStore(@Volatile private var helper: SQLiteOpenHelper) {
             ) { c -> buildList { while (c.moveToNext()) add(c.toMessage()) } }
         }.sortedBy { it.seq }
 
-    /** The newest [limit] messages of a session, oldest first. */
+    /** The newest [limit] messages in the current run, oldest first. */
     fun messages(sessionId: String, limit: Int = Int.MAX_VALUE): List<MessageRecord> =
         query(
-            "SELECT * FROM (SELECT $MESSAGE_COLUMNS FROM messages WHERE session_id = ? ORDER BY seq DESC LIMIT ?) ORDER BY seq ASC",
-            arrayOf(sessionId, limit.toString()),
+            "SELECT * FROM (SELECT $MESSAGE_COLUMNS FROM messages WHERE $CURRENT_RUN ORDER BY seq DESC LIMIT ?) ORDER BY seq ASC",
+            arrayOf(sessionId, sessionId, limit.toString()),
         ) { c -> buildList { while (c.moveToNext()) add(c.toMessage()) } }
 
     private fun updateHistory(sessionId: String, oldest: Long, newest: Long, hasOlder: Boolean) {
@@ -686,6 +692,9 @@ class HappyStore(@Volatile private var helper: SQLiteOpenHelper) {
         }
     }
 
+    fun hasOutbox(sessionId: String): Boolean =
+        query("SELECT 1 FROM outbox WHERE session_id = ? LIMIT 1", arrayOf(sessionId)) { it.moveToFirst() }
+
     /** A session's outbox in acceptance order; every session's when [sessionId] is null. */
     fun outbox(sessionId: String? = null): List<OutboxRecord> =
         query(
@@ -716,8 +725,10 @@ class HappyStore(@Volatile private var helper: SQLiteOpenHelper) {
     fun markOutboxSent(sessionId: String, accepted: Map<String, Pair<String, Long>>) = transaction {
         for ((localId, server) in accepted) {
             val echoed = query(
-                "SELECT 1 FROM messages WHERE session_id = ? AND local_id = ? LIMIT 1",
-                arrayOf(sessionId, localId),
+                // The POST gives us the primary key. Searching by local_id alone scans
+                // the whole session while holding the writer lock, even for a missing echo.
+                "SELECT 1 FROM messages WHERE session_id = ? AND seq = ? AND local_id = ?",
+                arrayOf(sessionId, server.second.toString(), localId),
             ) { it.moveToFirst() }
             val changed = if (echoed) {
                 db.delete("outbox", "local_id = ? AND session_id = ?", arrayOf(localId, sessionId))
@@ -940,6 +951,9 @@ class HappyStore(@Volatile private var helper: SQLiteOpenHelper) {
 
         private val SESSION_COLUMNS = "id, seq, created_at, updated_at, active, active_at, ${bounded("metadata")}, metadata_version, " +
             "${bounded("agent_state")}, agent_state_version, data_key, project_id, last_message_sent_at, avatar, avatar_revision, avatar_update_seq"
+        // Don't join two cached ranges across a gap. Page back from the current
+        // run until older rows are reachable again.
+        private const val CURRENT_RUN = "session_id = ? AND seq >= (SELECT messages_oldest_seq FROM sessions WHERE id = ?)"
         private val MESSAGE_COLUMNS = "session_id, seq, id, local_id, ${bounded("content")}, created_at, updated_at"
         private const val MACHINE_COLUMNS = "id, seq, created_at, updated_at, active, active_at, metadata, metadata_version, " +
             "daemon_state, daemon_state_version, data_key"

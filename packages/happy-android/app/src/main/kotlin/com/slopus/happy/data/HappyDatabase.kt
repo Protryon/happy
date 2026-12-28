@@ -19,9 +19,9 @@ import android.database.sqlite.SQLiteOpenHelper
  * `account.version` for settings, so a write and its cursor commit in one
  * transaction.
  *
- * A session's stored messages are always one contiguous run of seqs,
- * `messages_oldest_seq..messages_seq`: a chat opens on its newest page and
- * grows backwards on demand, forwards with every new message. A null
+ * A session reads one contiguous run of seqs, `messages_oldest_seq..messages_seq`.
+ * After a large gap, older cached rows stay outside this run until the
+ * reader pages back to them. A null
  * `messages_oldest_seq` means no page has been loaded yet.
  *
  * There are no migrations: the native app has not shipped, so a database

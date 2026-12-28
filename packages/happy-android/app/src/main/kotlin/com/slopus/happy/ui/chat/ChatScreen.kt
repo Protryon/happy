@@ -151,6 +151,7 @@ class ChatScreenActions(
     val onResume: () -> Unit = {},
     /** Open the relay account's existing new-session creation flow. */
     val onCompose: () -> Unit = {},
+    val onNewestVisibleChange: (Boolean) -> Unit = {},
 )
 
 /**
@@ -392,7 +393,10 @@ fun ChatScreen(
                                             bottomInset = dockInset,
                                             topInset = top,
                                             scrollButtonInset = cardInset?.takeIf { docked }?.let { with(density) { it.coerceAtLeast(0f).toDp() } },
-                                            onNewestVisibleChange = if (floating) { visible -> atNewest = visible } else null,
+                                            onNewestVisibleChange = { visible ->
+                                                atNewest = visible
+                                                actions.onNewestVisibleChange(visible)
+                                            },
                                             sessionId = session.id,
                                             expansionState = expansionState,
                                             groupToolCalls = groupToolCalls,

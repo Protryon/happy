@@ -108,6 +108,17 @@ class ChatFeedTest {
     }
 
     @Test
+    fun advancingWindowClearsInvisibleHistoryAndDoesNotRecycleRowKeys() {
+        val reduction = ChatReduction { 0 }
+        val before = reduction.apply(ChatPage(listOf(user("old", "one", 1))), null)
+        val hidden = user("hidden", "event", 2).copy(contentJson = null)
+        assertTrue(reduction.apply(ChatPage(listOf(hidden)), null).rows.isEmpty())
+        val newest = reduction.apply(ChatPage(listOf(hidden, user("new", "two", 3))), null)
+        assertFalse(before.rows.single().key == newest.rows.single().key)
+        assertEquals(3L, (newest.rows.single() as ChatRow.User).time)
+    }
+
+    @Test
     fun slashCommandWrappersBecomeChipsAndCaveatsVanish() {
         val reduction = ChatReduction { 0 }
         val snapshot = reduction.apply(

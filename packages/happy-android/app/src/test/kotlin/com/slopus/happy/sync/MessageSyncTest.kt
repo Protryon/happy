@@ -5,6 +5,10 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.slopus.happy.data.HappyDatabase
 import com.slopus.happy.data.HappyStore
+import com.slopus.happy.data.MessageRecord
+import com.slopus.happy.data.OutboxKind
+import com.slopus.happy.data.OutboxRecord
+import com.slopus.happy.data.OutboxState
 import com.slopus.happy.data.StoredJson
 import com.slopus.happy.net.HappyHttp
 import com.slopus.happy.net.HttpStatusException
@@ -273,6 +277,156 @@ class MessageSyncTest {
 
         val shown = sync.messages("s").first().map { it.seq }
         assertEquals((403L..852L).toList(), shown)
+        open.cancel()
+    }
+
+    private fun append(count: Int, list: Boolean = true) {
+        repeat(count) { server.appendMessage("s", buildJsonObject { put("n", it) }) }
+        if (list) store.upsertSessions(listOfNotNull(RecordDecoder(server.encryption).session(server.sessions.single())))
+    }
+
+    @Test
+    fun largeGapOpensAtTheTailAndPagesAcrossTheGapWithoutDiscardingCachedRows() = runBlocking {
+        session(100)
+        sync.catchUp("s")
+        append(800)
+        sync.catchUp("s")
+
+        assertEquals(listOf("2147483647", "2147483647"), messageRequests().map { it.url.queryParameter("before_seq") })
+        assertEquals(900L, store.messagesSeq("s"))
+        assertEquals(801L, store.messageHistory("s")!!.oldestSeq)
+        assertEquals(801L, store.windowStartSeq("s", 200, MessageSync.WINDOW_BYTES))
+        assertEquals(100L, store.messagesAt("s", listOf(100L)).single().seq)
+        assertTrue(sync.loadOlder("s"))
+        assertEquals("801", messageRequests().last().url.queryParameter("before_seq"))
+        assertEquals(701L, store.messageHistory("s")!!.oldestSeq)
+        repeat(7) { assertTrue(sync.loadOlder("s")) }
+        assertFalse(sync.loadOlder("s"))
+        assertEquals((1L..900L).toList(), seqs())
+    }
+
+    @Test
+    fun liveSocketContinuesAfterCatchingUpAtAHighSequence() = runBlocking {
+        session(1)
+        sync.catchUp("s")
+        // Only the newest page needs to exist on the fake server.
+        for (seq in 859_995L..860_094L) server.addMessage("s", seq, buildJsonObject { put("n", seq) }, updatedAt = seq)
+        store.upsertSessions(listOfNotNull(RecordDecoder(server.encryption).session(server.sessions.single())))
+        sync.catchUp("s")
+        assertEquals(2, messageRequests().size)
+        assertEquals((859_995L..860_094L).toList(), seqs())
+        assertFalse(store.hasMessagesBefore("s", 859_995L))
+
+        val live = LiveUpdates(store, RecordDecoder(server.encryption), Presence(), sync, requestSync = { error("unexpected sync") })
+        val next = server.appendMessage("s", buildJsonObject { put("n", 860_095) })
+        live.handleUpdate(ApiUpdateContainer("update", 1, server.newMessageBody("s", next), 1))
+        assertEquals(860_095L, store.messagesSeq("s"))
+        assertEquals("""{"n":860095}""", store.messages("s", 1).single().contentJson)
+        assertEquals(2, messageRequests().size)
+    }
+
+    @Test
+    fun staleListingDiscoversALargeGapAfterOneForwardPage() = runBlocking {
+        session(1)
+        sync.catchUp("s")
+        append(1200, list = false)
+        sync.catchUp("s")
+        assertEquals(3, messageRequests().size)
+        assertEquals("1", messageRequests()[1].url.queryParameter("after_seq"))
+        assertEquals(1102L, store.messageHistory("s")!!.oldestSeq)
+        assertEquals(1201L, store.messagesSeq("s"))
+    }
+
+    @Test
+    fun aStaleNewestPageCannotAdvanceTheCursorPastMissingMessages() = runBlocking {
+        session(1)
+        sync.catchUp("s")
+        append(600)
+        server.pageOverride = { request ->
+            if (request.url.queryParameter("before_seq") == null) null
+            else ApiMessagePage(server.messages.getValue("s").take(101).drop(1).reversed(), hasMore = true)
+        }
+        sync.catchUp("s")
+        assertEquals((1L..601L).toList(), seqs())
+    }
+
+    private fun enqueueEcho() {
+        store.enqueueOutbox(listOf(OutboxRecord("local", "s", OutboxKind.USER, "{}", "c", 1, OutboxState.SENT, 1, null, "m", 2)))
+    }
+
+    @Test
+    fun aSendRacingTheNewestPageStillGetsItsEcho() = runBlocking {
+        session(1)
+        sync.catchUp("s")
+        server.appendMessage("s", buildJsonObject { put("n", 2) }, localId = "local")
+        append(600)
+        server.pageOverride = { request ->
+            if (request.url.queryParameter("before_seq") != null) {
+                enqueueEcho()
+            }
+            null
+        }
+        sync.catchUp("s")
+        assertEquals("1", messageRequests()[2].url.queryParameter("after_seq"))
+        assertTrue(store.outbox("s").isEmpty())
+        assertEquals((1L..602L).toList(), seqs())
+    }
+
+    @Test
+    fun largeLiveOutputsMoveTheWindowBeforeTheRowLimit() = runBlocking {
+        session(1)
+        sync.catchUp("s")
+        assertEquals(1L, sync.messages("s").first().first().seq)
+        val output = "x".repeat(300 * 1024)
+        store.insertMessages("s", (2L..41L).map { MessageRecord("s", it, "m$it", null, output, it, it) })
+        val shown = sync.messages("s").first()
+        assertEquals((29L..41L).toList(), shown.map { it.seq })
+        assertTrue(sync.loadOlder("s"))
+        assertEquals(23L, sync.messages("s").first().first().seq)
+    }
+
+    @Test
+    fun aPendingEchoInTheGapStillSettles() = runBlocking {
+        session(1)
+        sync.catchUp("s")
+        enqueueEcho()
+        server.appendMessage("s", buildJsonObject { put("n", 2) }, localId = "local")
+        append(600)
+        sync.catchUp("s")
+        assertTrue(store.outbox("s").isEmpty())
+        assertEquals((1L..602L).toList(), seqs())
+    }
+
+    @Test
+    fun scrolledBackKeepsTheRunAndReturningToLiveBoundsTheWindow() = runBlocking {
+        session(100)
+        sync.catchUp("s")
+        val open = scope.launch { sync.messages("s").collect {} }
+        withTimeout(5_000) { sync.messages("s").first { it.size == 100 } }
+        sync.setFollowingLatest("s", false)
+        append(600)
+        sync.catchUp("s")
+        assertEquals((1L..700L).toList(), sync.messages("s").first().map { it.seq })
+        sync.setFollowingLatest("s", true)
+        assertEquals((501L..700L).toList(), sync.messages("s").first().map { it.seq })
+        assertTrue(sync.loadOlder("s"))
+        assertEquals(401L, sync.messages("s").first().first().seq)
+        open.cancel()
+    }
+
+    @Test
+    fun liveAppendsAdvanceInBatchesAndLeaveHistoryPageable() = runBlocking {
+        session(100)
+        sync.catchUp("s")
+        val open = scope.launch { sync.messages("s").collect {} }
+        withTimeout(5_000) { sync.messages("s").first { it.size == 100 } }
+        fun live(seq: Long) = store.insertLiveMessage("s", MessageRecord("s", seq, "m$seq", null, "{}", seq, seq))
+        for (seq in 101L..400L) live(seq)
+        assertEquals(1L, sync.messages("s").first().first().seq)
+        live(401)
+        assertEquals((202L..401L).toList(), sync.messages("s").first().map { it.seq })
+        assertTrue(sync.loadOlder("s"))
+        assertEquals(102L, sync.messages("s").first().first().seq)
         open.cancel()
     }
 
