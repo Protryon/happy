@@ -54,6 +54,22 @@ class HappyStoreSyncTest {
     }
 
     @Test
+    fun aSessionRefreshDoesNotRewriteTheParentKeyAndRecheckAllItsMessages() {
+        store.upsertSessions(listOf(session()))
+        store.applyNewestPage("s", listOf(message(860_094)), hasOlder = true)
+        // UPDATE OF fires even for an assignment of the existing value, just
+        // like the foreign-key check that would walk the session's messages.
+        database.writableDatabase.execSQL(
+            """CREATE TRIGGER no_session_key_update BEFORE UPDATE OF id ON sessions
+                BEGIN SELECT RAISE(ABORT, 'session id in UPDATE'); END""",
+        )
+        store.upsertSessions(listOf(session(metadataVersion = 2, updatedAt = 500)))
+        assertEquals(2L, store.session("s")!!.metadataVersion)
+        assertEquals(MessageHistory(true, 860_094, 860_094, true), store.messageHistory("s"))
+        assertEquals(listOf(message(860_094)), store.messages("s"))
+    }
+
+    @Test
     fun anOlderPageDoesNotUndoANewerLiveUpdate() {
         store.upsertSessions(listOf(session(metadataVersion = 3, updatedAt = 500, activeAt = 500, active = false)))
         store.upsertSessions(listOf(session(metadataVersion = 2, updatedAt = 400, activeAt = 400, active = true)))

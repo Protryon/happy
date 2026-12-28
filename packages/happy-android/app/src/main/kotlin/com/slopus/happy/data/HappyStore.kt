@@ -249,7 +249,9 @@ class HappyStore(@Volatile private var helper: SQLiteOpenHelper) {
             val merged = if (existing == null) record.copy(lastMessageSentAt = null) else mergeSession(existing, record)
             if (merged == existing) continue
             val values = ContentValues().apply {
-                put("id", merged.id)
+                // Even SET id = <same id> makes SQLite check every referencing
+                // message. A live metadata update must only touch the parent.
+                if (existing == null) put("id", merged.id)
                 put("seq", merged.seq)
                 put("created_at", merged.createdAt)
                 put("updated_at", merged.updatedAt)
