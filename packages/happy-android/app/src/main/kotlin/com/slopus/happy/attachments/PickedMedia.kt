@@ -32,9 +32,10 @@ data class PickedMedia(
  *
  * A Happy Agent conversation takes pictures inline and any other file
  * through its workspace (iOS's AttachmentRules: 50 MB a file). A relay
- * session's CLI (happy-cli) reads only pictures from its `file` events, so
- * a relay chat offers photos alone, unless the session's rig says what else
- * it takes (`capabilities.attachments`).
+ * session's CLI (happy-cli) saves any file for the agent where its metadata says so
+ * (`acceptsFiles`); an older one reads only pictures, so its chat offers
+ * photos alone. A session's rig says what it takes itself
+ * (`capabilities.attachments`).
  */
 data class AttachAccepts(
     val photos: Boolean,
@@ -73,14 +74,18 @@ data class AttachAccepts(
         /** A Happy Agent conversation: everything, files through its workspace. */
         val Agent = AttachAccepts(photos = true, videos = true, files = true, maxFileBytes = AGENT_MAX_FILE_BYTES)
 
-        /** A relay chat with no session yet (the compose chat): pictures. */
+        /** A relay session whose CLI reads pictures alone. */
         val RelayPictures = AttachAccepts(photos = true, videos = false, files = false, maxFileBytes = MAX_NORMALIZED_FILE_SIZE.toLong())
+
+        /** A relay session whose CLI takes any file, and a chat with no session yet: its first send checks. */
+        val RelayFiles = RelayPictures.copy(videos = true, files = true)
 
         /** Nothing: the session takes no attachments. */
         val None = AttachAccepts(photos = false, videos = false, files = false, maxFileBytes = 0)
 
         /**
-         * A relay session: pictures where it takes them; with a rig v1
+         * A relay session: pictures where it takes them, any file where its
+         * CLI does; with a rig v1
          * policy, what the policy lists (videos when it takes `video/`,
          * the File tab when it takes anything else), within its size and
          * the server's 10 MB.
@@ -88,7 +93,7 @@ data class AttachAccepts(
         fun relay(metadata: SessionMetadata?, canUseAttachments: Boolean): AttachAccepts {
             if (!canUseAttachments) return None
             val policy = if (metadata.isRigV1()) metadata.rigAttachmentPolicy() else null
-            if (policy == null) return RelayPictures
+            if (policy == null) return if (metadata?.acceptsFiles == true) RelayFiles else RelayPictures
             val max = minOf(policy.maxBytes.toLong().takeIf { it > 0 } ?: Long.MAX_VALUE, MAX_NORMALIZED_FILE_SIZE.toLong())
             val types = policy.mediaTypes
             fun takes(mimeType: String) = isAttachmentAllowedByPolicy(mimeType, 0, policy)

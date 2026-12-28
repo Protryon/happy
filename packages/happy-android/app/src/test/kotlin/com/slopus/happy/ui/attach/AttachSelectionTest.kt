@@ -5,6 +5,7 @@ import com.slopus.happy.attachments.AttachTabKind
 import com.slopus.happy.attachments.PickedKind
 import com.slopus.happy.attachments.PickedMedia
 import com.slopus.happy.model.AgentType
+import com.slopus.happy.model.SessionMetadata
 import com.slopus.happy.ui.attachments.canUseAttachments
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -48,6 +49,9 @@ class AttachSelectionTest {
         assertEquals(listOf(AttachTabKind.Gallery, AttachTabKind.Files), AttachAccepts.RelayPictures.tabs)
         assertFalse(AttachAccepts.RelayPictures.videos || AttachAccepts.RelayPictures.files)
         assertEquals(AttachAccepts.RelayPictures, AttachAccepts.relay(null, canUseAttachments = true))
+        val files = SessionMetadata.parse("""{"path":"/p","host":"h","flavor":"codex","acceptsFiles":true}""")
+        assertEquals(AttachAccepts.RelayFiles, AttachAccepts.relay(files, canUseAttachments = true))
+        assertTrue(AttachAccepts.RelayFiles.allowsType("application/zip"))
         assertEquals(AttachAccepts.None, AttachAccepts.relay(null, canUseAttachments = false))
         assertTrue(AttachAccepts.None.tabs.isEmpty())
     }

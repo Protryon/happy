@@ -36,4 +36,6 @@
         <item quantity="many">%1$d seleccionats</item>
         <item quantity="other">%1$d seleccionats</item>
     </plurals>
+    <string name="attach_files_need_update">Els fitxers no s\'han enviat. Actualitza Happy a l\'ordinador i reinicia aquesta sessió per enviar fitxers que no siguin imatges.</string>
+    <string name="attach_file_opening">S\'està obrint…</string>
 </resources>

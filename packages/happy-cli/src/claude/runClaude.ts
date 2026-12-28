@@ -1,4 +1,5 @@
 import os from 'node:os';
+import { ACCEPTS_FILES, filesNotSavedMessage, saveFileAttachments } from '@/utils/fileAttachments';
 import { randomUUID } from 'node:crypto';
 
 import { ApiClient } from '@/api/api';
@@ -176,6 +177,7 @@ export async function runClaude(credentials: Credentials, options: StartOptions 
         ...(forkedFromMessageId ? { forkedFromMessageId } : {}),
         ...(isSideChat ? { isSideChat: true } : {}),
         ...agentAccountMetadata(agentAccount),
+        ...ACCEPTS_FILES,
     };
 
     // Check for session reconnection env vars (set by daemon for resume-in-place)
@@ -301,6 +303,7 @@ export async function runClaude(credentials: Credentials, options: StartOptions 
             archivedBy: undefined,
             // A resume may run under another login (switch-session-account).
             ...agentAccountMetadata(agentAccount),
+            ...ACCEPTS_FILES,
             // This process starts over on the configured model, whatever the last one ran.
             currentModelCode: configuredModel,
         }));
@@ -725,7 +728,17 @@ export async function runClaude(credentials: Credentials, options: StartOptions 
 
         // Claim every file attachment that arrived strictly before this text.
         // New file events from this point on belong to the next user message.
-        const attachmentsForThisMessage = await session.drainAttachmentsForUserMessage();
+        // Pictures go into the prompt; any other file is saved here and named in it.
+        const attachments = await session.drainAttachmentsForUserMessage();
+        const prompt = await saveFileAttachments(message.content.text, attachments, session.sessionId);
+        const attachmentsForThisMessage = prompt.images;
+        // The transcript will hold the prompt as Claude got it.
+        if (prompt.text !== message.content.text) {
+            recordAppPrompt(prompt.text);
+        }
+        if (prompt.failed.length > 0) {
+            session.sendSessionEvent({ type: 'message', message: filesNotSavedMessage(prompt.failed) });
+        }
 
         // Resolve permission mode from meta - pass through as-is, mapping happens at SDK boundary
         let messagePermissionMode: PermissionMode | undefined = currentPermissionMode;
@@ -905,7 +918,7 @@ export async function runClaude(credentials: Credentials, options: StartOptions 
         }
 
         // Push with resolved permission mode, model, system prompts, and tools
-        messageQueue.push(message.content.text, currentEnhancedMode(), attachmentsForThisMessage);
+        messageQueue.push(prompt.text, currentEnhancedMode(), attachmentsForThisMessage);
         logger.debugLargeJson('User message pushed to queue:', message)
     });
 

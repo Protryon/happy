@@ -57,6 +57,8 @@ export async function claudeRemote(opts: {
     onSteerChange?: (steer: SteerClaude | null) => void,
     isAborted: (toolCallId: string) => boolean,
 
+    /** Where files the user attaches are saved: outside `path`, but Claude reads them without asking. */
+    attachmentsDir?: string,
     // Callbacks
     onSessionFound: (id: string) => void,
     onThinkingChange?: (thinking: boolean) => void,
@@ -147,6 +149,7 @@ export async function claudeRemote(opts: {
     let mode = initial.mode;
     const sdkOptions: QueryOptions = {
         cwd: opts.path,
+        additionalDirectories: opts.attachmentsDir ? [opts.attachmentsDir] : undefined,
         resume: startFrom ?? undefined,
         mcpServers: opts.mcpServers,
         plugins: pluginsFromArgs(opts.claudeArgs, opts.path),

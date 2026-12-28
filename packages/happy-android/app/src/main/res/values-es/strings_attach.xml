@@ -36,4 +36,6 @@
         <item quantity="many">%1$d seleccionados</item>
         <item quantity="other">%1$d seleccionados</item>
     </plurals>
+    <string name="attach_files_need_update">Los archivos no se enviaron. Actualiza Happy en el ordenador y reinicia esta sesión para enviar archivos que no sean imágenes.</string>
+    <string name="attach_file_opening">Abriendo…</string>
 </resources>

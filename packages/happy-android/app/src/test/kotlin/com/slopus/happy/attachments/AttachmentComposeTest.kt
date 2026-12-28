@@ -115,6 +115,28 @@ class AttachmentComposeTest {
     }
 
     @Test
+    fun otherFilesGoOnlyWhereTheCliSavesThem() = runBlocking {
+        val picked = listOf(preview("a"), preview("b", mime = "application/pdf"))
+        val able = metadata("""{"path":"/p","host":"h","flavor":"claude","acceptsFiles":true}""")
+        assertEquals(listOf("a", "b"), plan(able, "look", picked).second)
+        assertTrue(plan(able, "look", picked).first.notices.isEmpty())
+
+        val older = metadata("""{"path":"/p","host":"h","flavor":"claude"}""")
+        val (some, uploaded) = plan(older, "look", picked)
+        assertTrue(some.send)
+        assertEquals(listOf("a"), uploaded)
+        assertEquals(listOf(AttachmentNotice.FilesNeedUpdate), some.notices)
+        assertEquals(AttachmentSendPlan(false, emptyList(), listOf(AttachmentNotice.FilesNeedUpdate)), plan(older, " ", picked.drop(1)).first)
+    }
+
+    @Test
+    fun aVideosRecordSaysItsTypeAndNoShape() {
+        val ev = fileEventRecord(UploadedAttachment("r", "clip.mp4", 9, 640, 480, mimeType = "video/mp4"))["content"]!!.jsonObject["data"]!!.jsonObject["ev"]!!.jsonObject
+        assertEquals("video/mp4", ev["mimeType"]!!.jsonPrimitive.content)
+        assertEquals(null, ev["image"])
+    }
+
+    @Test
     fun unsupportedAgentsWarn() = runBlocking {
         val gemini = metadata("""{"path":"/p","host":"h","flavor":"gemini"}""")
         val (withText, uploaded) = plan(gemini, "describe this", listOf(preview("a")))

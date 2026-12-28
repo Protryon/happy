@@ -227,7 +227,7 @@ private fun ChatComposerFor(
             // [+] [... model · effort]: permissions live in the header overflow.
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(ComposerSpec.actionRowGap)) {
                 ComposerAddImageButton(
-                    accepts = if (state.session == null) AttachAccepts.RelayPictures else AttachAccepts.relay(metadata, canUseAttachments(metadata)),
+                    accepts = if (state.session == null) AttachAccepts.RelayFiles else AttachAccepts.relay(metadata, canUseAttachments(metadata)),
                     caption = draft,
                     onCaptionChange = actions.onDraftChange,
                     onSend = { latestSend(latestDraft) },

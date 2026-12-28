@@ -33,6 +33,8 @@ export interface QueryOptions {
     appendSystemPrompt?: string
     customSystemPrompt?: string
     cwd?: string
+    /** Directories outside `cwd` Claude may read without asking. */
+    additionalDirectories?: string[]
     disallowedTools?: string[]
     maxTurns?: number
     mcpServers?: Record<string, unknown>

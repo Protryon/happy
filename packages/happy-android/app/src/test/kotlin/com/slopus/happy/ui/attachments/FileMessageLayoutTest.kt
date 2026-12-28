@@ -4,6 +4,8 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasContentDescription
@@ -96,6 +98,27 @@ class FileMessageLayoutTest {
             """{"ref":"r","name":"a","image":{"width":1,"height":1,"thumbhash":5}}""",
             "[]",
         ).forEach { assertNull(it, FileToolInput.parse(input(it))) }
+    }
+
+    @Test
+    fun anyOtherFileIsACardThatOpensOnATap() {
+        val attachments = FakeAttachments("# Hello".toByteArray())
+        show(input("""{"ref":"r","name":"notes.md","size":2048}"""), attachments)
+        rule.node(FileMessageTags.IMAGE).assertDoesNotExist()
+        rule.onNodeWithText("notes.md").assertExists()
+        rule.onNodeWithText("2 KB").assertExists()
+        assertEquals("nothing is downloaded until it is asked for", 0, attachments.loads.get())
+        rule.node(FileMessageTags.CARD).performClick()
+        rule.waitUntilAtLeastOneExists(androidx.compose.ui.test.hasTestTag(com.slopus.happy.ui.conversation.MediaPreviewTags.PREVIEW), 5_000)
+        assertEquals(1, attachments.loads.get())
+    }
+
+    @Test
+    fun aFileThatCannotBeReadSaysSo() {
+        show(input("""{"ref":"r","name":"data.zip","size":10}"""), FakeAttachments(null))
+        rule.node(FileMessageTags.CARD).performClick()
+        rule.waitUntil(5_000) { rule.onAllNodes(androidx.compose.ui.test.hasText("10 B")).fetchSemanticsNodes().isEmpty() }
+        rule.waitUntilAtLeastOneExists(androidx.compose.ui.test.hasText("Couldn't open", substring = true), 5_000)
     }
 
     @Test

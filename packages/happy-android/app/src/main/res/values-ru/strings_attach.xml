@@ -37,4 +37,6 @@
         <item quantity="many">Выбрано %1$d файлов</item>
         <item quantity="other">Выбрано %1$d файла</item>
     </plurals>
+    <string name="attach_files_need_update">Файлы не отправлены. Обновите Happy на компьютере и перезапустите эту сессию, чтобы отправлять не только изображения.</string>
+    <string name="attach_file_opening">Открытие…</string>
 </resources>

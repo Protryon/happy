@@ -31,7 +31,9 @@ data class AttachmentPreview(
     /** May be 0 when the system did not say. */
     val size: Long,
     val name: String,
-)
+) {
+    val isPicture: Boolean get() = mimeType.startsWith("image/")
+}
 
 /** attachmentTypes.ts UploadedAttachment: an uploaded blob, ready to become a file event. */
 data class UploadedAttachment(
@@ -42,6 +44,8 @@ data class UploadedAttachment(
     val height: Int,
     /** Never set on Android, as on happy-app's native builds (no thumbhash encoder). */
     val thumbhash: String? = null,
+    /** Set for anything but a picture. */
+    val mimeType: String? = null,
 )
 
 data class AttachmentUploadResult(val uploaded: List<UploadedAttachment>, val failed: Int)
@@ -75,7 +79,9 @@ fun fileEventRecord(
                 put("ref", attachment.ref)
                 put("name", attachment.name)
                 put("size", attachment.size)
-                if (attachment.width > 0 && attachment.height > 0) {
+                attachment.mimeType?.let { put("mimeType", it) }
+                // Only a picture says its shape: a row with one is drawn as a picture.
+                if (attachment.mimeType == null && attachment.width > 0 && attachment.height > 0) {
                     putJsonObject("image") {
                         put("width", attachment.width)
                         put("height", attachment.height)
@@ -157,7 +163,7 @@ class AttachmentTransfers(
                 api.uploadBlob(upload, encrypted, auth)
                 // The sender never downloads their own picture.
                 library?.let { kept -> withContext(Dispatchers.IO) { runCatching { kept.store.keep(upload.ref, plain) } } }
-                uploaded += UploadedAttachment(upload.ref, attachment.name, attachment.size, attachment.width, attachment.height)
+                uploaded += UploadedAttachment(upload.ref, attachment.name, attachment.size, attachment.width, attachment.height, mimeType = attachment.mimeType.takeUnless { attachment.isPicture })
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

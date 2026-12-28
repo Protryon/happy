@@ -387,6 +387,8 @@ export type Metadata = {
    * adds shows without an app release.
    */
   codexModels?: CodexModelOption[]
+  /** This session takes any attached file, not only pictures (utils/fileAttachments.ts). */
+  acceptsFiles?: boolean
 };
 
 export type UsageLimitWindowStatus = 'allowed' | 'allowed_warning' | 'rejected'

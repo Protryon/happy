@@ -57,6 +57,7 @@ import { CodexRemoteModeState } from './remoteModeState';
 import { isLoginCommand } from '@/claude/utils/claudeRelogin';
 import { createCodexRelogin, isCodexAuthError } from './codexRelogin';
 import { agentAccountMetadata, sessionAgentAccount } from '@/agentAccounts/agentAccounts';
+import { ACCEPTS_FILES, filesNotSavedMessage, saveFileAttachments } from '@/utils/fileAttachments';
 import {
     codexGoalActionCapabilities,
     mapCodexGoalEventToAgentGoalStatus,
@@ -184,6 +185,8 @@ export async function runCodex(opts: {
         ...(isSideChat ? { isSideChat: true } : {}),
     });
 
+    Object.assign(metadata, ACCEPTS_FILES);
+
     const skillCommands = await discoverCodexSkillCommands({ codexHome: agentAccount?.env.CODEX_HOME });
     if (skillCommands.length > 0) {
         metadata.skills = skillCommands;
@@ -251,6 +254,7 @@ export async function runCodex(opts: {
             archivedBy: undefined,
             // A resume may run under another login (switch-session-account).
             ...agentAccountMetadata(agentAccount),
+            ...ACCEPTS_FILES,
         }));
     }
 
@@ -408,7 +412,15 @@ export async function runCodex(opts: {
                 : 'Codex is still starting. Try /login again in a moment.', { fresh: true });
             return;
         }
-        const attachmentsForThisMessage = await session.drainAttachmentsForUserMessage();
+        // Pictures go into the prompt; any other file is saved here and named in it.
+        const attachments = await session.drainAttachmentsForUserMessage();
+        const prompt = await saveFileAttachments(message.content.text, attachments, session.sessionId);
+        const attachmentsForThisMessage = prompt.images;
+        if (prompt.failed.length > 0) {
+            session.sendSessionEvent({ type: 'message', message: filesNotSavedMessage(prompt.failed) });
+        }
+        const isCommand = isCodexClearText(message.content.text) || Boolean(parseCodexGoalCommand(message.content.text));
+        const promptText = isCommand ? message.content.text : prompt.text;
 
         const modeResolution = remoteModeState.resolve(message.meta);
         if (modeResolution.permission.kind === 'updated') {
@@ -448,11 +460,11 @@ export async function runCodex(opts: {
             appendSystemPrompt: messageAppendSystemPrompt,
             effort: modeResolution.effort,
         };
-        if (await steerIntoRunningTurn(message.content.text, enhancedMode, attachmentsForThisMessage)) {
+        if (await steerIntoRunningTurn(promptText, enhancedMode, attachmentsForThisMessage)) {
             return;
         }
         const enqueueResult = enqueueCodexUserText({
-            text: message.content.text,
+            text: promptText,
             mode: enhancedMode,
             queue: messageQueue,
             attachments: attachmentsForThisMessage,

@@ -36,4 +36,6 @@
         <item quantity="one">%1$d selected</item>
         <item quantity="other">%1$d selected</item>
     </plurals>
+    <string name="attach_files_need_update">The files were not sent. Update Happy on the computer, then restart this session to send files other than pictures.</string>
+    <string name="attach_file_opening">Opening…</string>
 </resources>

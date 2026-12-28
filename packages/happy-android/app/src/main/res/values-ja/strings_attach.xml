@@ -34,4 +34,6 @@
     <plurals name="attach_selected">
         <item quantity="other">%1$d 件選択</item>
     </plurals>
+    <string name="attach_files_need_update">ファイルは送信されませんでした。画像以外のファイルを送信するには、コンピューターのHappyを更新してからこのセッションを再起動してください。</string>
+    <string name="attach_file_opening">開いています…</string>
 </resources>

@@ -164,6 +164,11 @@ fun attachmentNoticeAlert(notice: AttachmentNotice, resources: Resources): Alert
             resources.getString(R.string.image_upload_not_supported_message),
             ok,
         )
+        AttachmentNotice.FilesNeedUpdate -> Alert(
+            resources.getString(R.string.attach_unsupported_title),
+            resources.getString(R.string.attach_files_need_update),
+            ok,
+        )
         is AttachmentNotice.UploadFailed -> Alert(
             resources.getString(R.string.image_upload_upload_failed_title),
             resources.plural(R.plurals.image_upload_upload_failed_message, notice.count, notice.count),

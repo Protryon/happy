@@ -22,6 +22,7 @@ import { cleanupStdinAfterInk } from "@/utils/terminalStdinCleanup";
 import type { ContentBlockParam } from '@anthropic-ai/sdk/resources';
 import type { PendingAttachment } from '@/utils/MessageQueue2';
 import { withUsageCommand } from '@/usage/usageReply';
+import { ensureSessionAttachmentsDir } from '@/utils/fileAttachments';
 
 interface PermissionsField {
     date: number;
@@ -371,6 +372,7 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
                 const remoteResult = await claudeRemote({
                     sessionId: session.sessionId,
                     path: session.path,
+                    attachmentsDir: ensureSessionAttachmentsDir(session.client.sessionId),
                     allowedTools: session.allowedTools ?? [],
                     mcpServers: session.mcpServers,
                     hookSettingsPath: session.hookSettingsPath,

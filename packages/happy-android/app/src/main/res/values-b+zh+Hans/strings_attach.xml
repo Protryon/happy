@@ -34,4 +34,6 @@
     <plurals name="attach_selected">
         <item quantity="other">已选择 %1$d 项</item>
     </plurals>
+    <string name="attach_files_need_update">文件未发送。要发送图片以外的文件，请在电脑上更新 Happy，然后重新启动此会话。</string>
+    <string name="attach_file_opening">正在打开…</string>
 </resources>

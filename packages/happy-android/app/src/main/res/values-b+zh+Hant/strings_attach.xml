@@ -34,4 +34,6 @@
     <plurals name="attach_selected">
         <item quantity="other">已選取 %1$d 項</item>
     </plurals>
+    <string name="attach_files_need_update">檔案未傳送。若要傳送圖片以外的檔案，請在電腦上更新 Happy，然後重新啟動此工作階段。</string>
+    <string name="attach_file_opening">正在開啟…</string>
 </resources>

@@ -37,4 +37,6 @@
         <item quantity="many">Wybrano %1$d elementów</item>
         <item quantity="other">Wybrano %1$d elementu</item>
     </plurals>
+    <string name="attach_files_need_update">Pliki nie zostały wysłane. Zaktualizuj Happy na komputerze i uruchom tę sesję ponownie, aby wysyłać pliki inne niż obrazy.</string>
+    <string name="attach_file_opening">Otwieranie…</string>
 </resources>

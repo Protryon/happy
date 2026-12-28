@@ -13,6 +13,9 @@ sealed interface AttachmentNotice {
     /** imageUpload.notSupported: the agent takes no images, or the rig's policy refused some. */
     data object NotSupported : AttachmentNotice
 
+    /** The session's CLI reads pictures alone ([SessionMetadata.acceptsFiles]): its other files were not sent. */
+    data object FilesNeedUpdate : AttachmentNotice
+
     /** imageUpload.uploadFailed with the count. */
     data class UploadFailed(val count: Int) : AttachmentNotice
 }
@@ -41,7 +44,8 @@ suspend fun prepareAttachmentSend(
     val effective = when {
         !plan.shouldUseAttachments -> emptyList()
         policy != null -> attachments.filter { isAttachmentAllowedByPolicy(it.mimeType, it.size, policy) }
-        else -> attachments
+        metadata?.acceptsFiles == true -> attachments
+        else -> attachments.filter { it.isPicture }
     }
     val rejectedByRig = policy != null && attachments.size > effective.size
     val notices = mutableListOf<AttachmentNotice>()
@@ -50,6 +54,10 @@ suspend fun prepareAttachmentSend(
         if (!plan.shouldSendText || (text.isBlank() && effective.isEmpty())) {
             return AttachmentSendPlan(send = false, records = emptyList(), notices = notices)
         }
+    }
+    if (plan.shouldUseAttachments && policy == null && attachments.size > effective.size) {
+        notices += AttachmentNotice.FilesNeedUpdate
+        if (text.isBlank() && effective.isEmpty()) return AttachmentSendPlan(send = false, records = emptyList(), notices = notices)
     }
     if (effective.isEmpty()) return AttachmentSendPlan(send = true, records = emptyList(), notices = notices)
     val result = upload(effective)

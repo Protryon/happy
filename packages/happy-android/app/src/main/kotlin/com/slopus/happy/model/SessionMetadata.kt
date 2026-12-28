@@ -340,6 +340,8 @@ data class SessionMetadata(
     /** The harness login it runs under (`happy account`); null for the computer's own. */
     val agentAccountId: String? = null,
     val agentAccountLabel: String? = null,
+    /** Its CLI saves any attached file for the agent; an older one reads pictures alone and drops the rest. */
+    val acceptsFiles: Boolean? = null,
     /** Codex's own model list for this session's login; absent from older CLIs. */
     val codexModels: List<CodexModelOption>? = null,
     val depth: Long? = null,
@@ -457,6 +459,7 @@ data class SessionMetadata(
             forkedFromMessageId = f.optional("forkedFromMessageId", Read.string),
             isSideChat = f.optional("isSideChat", Read.boolean),
             agentAccountId = f.caught("agentAccountId", Read.string),
+            acceptsFiles = f.caught("acceptsFiles", Read.boolean),
             agentAccountLabel = f.caught("agentAccountLabel", Read.string),
             codexModels = f.caught("codexModels", CodexModelOption.readList),
             depth = f.caught("depth", Read.nonNegativeInt),

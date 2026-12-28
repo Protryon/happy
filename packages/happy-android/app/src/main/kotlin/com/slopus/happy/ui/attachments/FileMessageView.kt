@@ -1,9 +1,12 @@
 package com.slopus.happy.ui.attachments
 
+import android.webkit.MimeTypeMap
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -23,19 +26,28 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.slopus.happy.AppGraph
+import com.slopus.happy.R
 import com.slopus.happy.attachments.AttachmentServices
 import com.slopus.happy.media.DownloadPhase
+import com.slopus.happy.conversation.MediaItem
+import com.slopus.happy.media.MediaSizeText
 import com.slopus.happy.media.NotKept
+import com.slopus.happy.ui.attach.AttachedFileTile
 import com.slopus.happy.ui.components.Icon
 import com.slopus.happy.ui.components.Ionicon
 import com.slopus.happy.ui.components.RemoteImage
 import com.slopus.happy.ui.components.RemoteImageState
+import com.slopus.happy.ui.conversation.MediaOpening
+import com.slopus.happy.ui.conversation.MediaPreview
 import com.slopus.happy.ui.conversation.MediaStatus
+import com.slopus.happy.ui.conversation.rememberMediaOpener
 import com.slopus.happy.ui.theme.HappyTheme
 import com.slopus.happy.ui.theme.happyTextStyle
 import kotlinx.coroutines.CancellationException
@@ -43,6 +55,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.doubleOrNull
+import java.io.IOException
 
 /** One session's attachments, as the chat rows read them. */
 @Stable
@@ -83,7 +96,12 @@ fun rememberSessionAttachments(graph: AppGraph, sessionId: String): SessionAttac
 data class FileToolInput(val ref: String, val name: String, val size: Double?, val image: Image?) {
     data class Image(val width: Double, val height: Double, val thumbhash: String?)
 
+    /** Drawn as a picture: it has a picture's shape or name. Anything else is a file to open. */
+    val isPicture: Boolean get() = image != null || name.substringAfterLast('.', "").lowercase() in PICTURES
+
     companion object {
+        private val PICTURES = setOf("jpg", "jpeg", "png", "gif", "webp", "heic", "heif", "bmp", "avif")
+
         fun parse(input: JsonElement?): FileToolInput? {
             val o = input as? JsonObject ?: return null
             val ref = o.string("ref") ?: return null
@@ -143,6 +161,9 @@ object FileMessageSpec {
     val errorInset = 4.dp
     val errorSize = 24.dp
     val errorIcon = 20.dp
+    val card = 44.dp
+    val cardGap = 10.dp
+    val cardDetail = happyTextStyle(fontSize = 12)
     val filename = happyTextStyle(fontSize = 13, weight = FontWeight.Medium)
 }
 
@@ -151,6 +172,7 @@ object FileMessageTags {
     const val IMAGE = "file-message-image"
     const val ERROR = "file-message-error"
     const val NAME = "file-message-name"
+    const val CARD = "file-message-card"
 }
 
 /**
@@ -163,11 +185,61 @@ object FileMessageTags {
  * before that the space is empty. If it can't be loaded, a 24 circle in
  * surfaceHigh sits 4 in from its top right with alert-circle-outline 20 in
  * textSecondary. The name: 13 medium textSecondary, one line. Nothing at
- * all when the input isn't a file event's.
+ * all when the input isn't a file event's. A file that is no picture is a
+ * [FileCard] instead.
  */
 @Composable
 fun FileMessageView(input: JsonElement?, modifier: Modifier = Modifier) {
     val file = remember(input) { FileToolInput.parse(input) } ?: return
+    if (file.isPicture) PictureMessage(file, modifier) else FileCard(file, modifier)
+}
+
+/** A file the user attached: its tile, name and size. A tap opens it, in the app when it reads as text. */
+@Composable
+private fun FileCard(file: FileToolInput, modifier: Modifier) {
+    val attachments = LocalSessionAttachments.current
+    val colors = HappyTheme.colors
+    val opener = rememberMediaOpener()
+    val opening = opener.state(file.ref)
+    val size = file.size?.toLong()?.let(MediaSizeText::size)
+    val detail = when (opening) {
+        is MediaOpening.Failed -> opening.reason
+        MediaOpening.Reading -> stringResource(R.string.attach_file_opening)
+        null -> size
+    }
+    Row(
+        modifier = modifier
+            .testTag(FileMessageTags.CARD)
+            .fillMaxWidth()
+            .padding(horizontal = FileMessageSpec.rowMarginHorizontal, vertical = FileMessageSpec.rowMarginVertical)
+            .clip(RoundedCornerShape(FileMessageSpec.radius))
+            .clickable(enabled = attachments != null, role = Role.Button) {
+                opener.open(file.ref, MediaItem("file", file.name, mimeTypeOf(file.name), size = file.size), inApp = true) {
+                    // A tap asks for it, whatever Automatic Media Download says.
+                    attachments?.request(file.ref)
+                    attachments?.cached(file.ref) ?: attachments?.load(file.ref, file.size?.toLong()) ?: throw IOException("Attachment unavailable")
+                }
+            }
+            .padding(horizontal = FileMessageSpec.paddingHorizontal, vertical = FileMessageSpec.paddingVertical),
+        horizontalArrangement = Arrangement.spacedBy(FileMessageSpec.cardGap),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        AttachedFileTile(file.name, Modifier.size(FileMessageSpec.card).clip(RoundedCornerShape(FileMessageSpec.radius)))
+        Column(Modifier.weight(1f)) {
+            Text(file.name, style = FileMessageSpec.filename, color = colors.text, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, modifier = Modifier.testTag(FileMessageTags.NAME))
+            detail?.let {
+                Text(it, style = FileMessageSpec.cardDetail, color = colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+    MediaPreview(opener)
+}
+
+private fun mimeTypeOf(name: String): String =
+    MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase()) ?: "application/octet-stream"
+
+@Composable
+private fun PictureMessage(file: FileToolInput, modifier: Modifier) {
     val attachments = LocalSessionAttachments.current
     val colors = HappyTheme.colors
     val (width, height) = fileImageDisplaySize(file.image)
