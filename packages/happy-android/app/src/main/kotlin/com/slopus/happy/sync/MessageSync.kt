@@ -1,6 +1,8 @@
 package com.slopus.happy.sync
 
+import com.slopus.happy.crypto.PayloadCipher
 import com.slopus.happy.data.HappyStore
+import com.slopus.happy.data.MessageHistory
 import com.slopus.happy.data.MessageRecord
 import com.slopus.happy.net.HttpStatusException
 import kotlinx.coroutines.CancellationException
@@ -20,6 +22,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
@@ -59,10 +62,10 @@ data class MessagePaging(val isLoaded: Boolean, val hasMoreOlder: Boolean, val i
  * fetchMessages, fetchInitialLatestPage, fetchForwardSince,
  * loadOlderMessages, fetchOlderMessagesInBackground).
  *
- * A session with nothing stored starts from its newest page; from then on
- * the run grows forwards (live messages, catch-up after a gap or reconnect)
- * and backwards on demand. One lock per session orders all of it, so a
- * page and a live message never interleave their writes.
+ * A first load or a large gap starts a run at the newest page. Live
+ * messages and short catch-ups extend it forwards, older pages backwards.
+ * A per-session lock serializes page requests. Live updates can arrive
+ * during a request, so a jump rechecks the cursor in its write transaction.
  */
 class MessageSync(
     private val api: SyncApi,
@@ -84,29 +87,40 @@ class MessageSync(
 
     private val loadingOlderState = MutableStateFlow<Set<String>>(emptySet())
 
-    /**
-     * Where each open chat's messages start (a seq; null until something is
-     * stored). Reading, and re-reading on every change, a long session's
-     * whole history made it slower to open and to follow the longer it ran.
-     * The start is fixed while the chat is open, so new messages add to the
-     * end without pushing older ones out under a reader; scrolling back
-     * moves it earlier, over stored messages before anything is fetched.
-     * Kept [WINDOW_KEEP_MS] after the last screen on the session closes (the
-     * app going to the background stops its collection too, and a reader
-     * coming back keeps their place), then dropped, so a later visit starts
-     * from the newest [WINDOW_SIZE] (at most [WINDOW_BYTES]) again.
-     */
-    private val windows = ConcurrentHashMap<String, MutableStateFlow<Long?>>()
+    // Keep a reader's place while scrolled back. At the live end, let a window
+    // grow by a batch before advancing it: dropping one row on every append
+    // would force ChatReduction to rebuild on every message. A page explicitly
+    // loaded (including to fill a short screen) gets the same room to grow.
+    private data class Window(val start: Long? = null, val following: Boolean = true, val keepThrough: Long = 0)
+    private val windows = ConcurrentHashMap<String, MutableStateFlow<Window>>()
 
-    private fun window(sessionId: String): MutableStateFlow<Long?> =
-        windows.computeIfAbsent(sessionId) { MutableStateFlow(null) }
+    private fun window(sessionId: String) = windows.computeIfAbsent(sessionId) { MutableStateFlow(Window()) }
 
-    /** The chat's start, fixed now from the newest [WINDOW_SIZE] when nothing set it yet. */
-    private fun windowStart(sessionId: String, window: MutableStateFlow<Long?> = window(sessionId)): Long? {
-        window.value?.let { return it }
-        val start = store.windowStartSeq(sessionId, WINDOW_SIZE, WINDOW_BYTES) ?: return null
-        window.compareAndSet(null, start)
-        return window.value
+    fun setFollowingLatest(sessionId: String, following: Boolean) {
+        windows[sessionId]?.update {
+            if (it.following == following) it else it.copy(following = following, keepThrough = 0)
+        }
+    }
+
+    private fun windowStart(
+        sessionId: String,
+        window: MutableStateFlow<Window>,
+        history: MessageHistory? = store.messageHistory(sessionId),
+    ): Long? {
+        if (history == null) return null
+        val current = window.value
+        val start = current.start
+        if (start != null && start >= history.oldestSeq) {
+            if (!current.following || history.newestSeq <= current.keepThrough) return start
+            if (history.newestSeq - start < WINDOW_SIZE * 2) return start
+        }
+        return moveToLatest(sessionId, window, current)
+    }
+
+    private fun moveToLatest(sessionId: String, window: MutableStateFlow<Window>, current: Window): Long? {
+        val newest = store.windowStartSeq(sessionId, WINDOW_SIZE, WINDOW_BYTES)
+        window.compareAndSet(current, current.copy(start = newest, keepThrough = 0))
+        return window.value.start
     }
 
     private val storedEvents = MutableSharedFlow<StoredMessages>(
@@ -145,7 +159,18 @@ class MessageSync(
             val reader = MessageWindowReader(store, sessionId)
             emitAll(
                 combine(store.messageChanges(sessionId), window) { _, _ -> windowStart(sessionId, window) }
-                    .mapNotNull(reader::read),
+                    .mapNotNull { start ->
+                        val rows = reader.read(start) ?: return@mapNotNull null
+                        val current = window.value
+                        // Large tool outputs can exhaust the budget before the row limit.
+                        // String length is a cheap lower bound on the UTF-8 byte count.
+                        if (current.following && current.start == start && rows.isNotEmpty() &&
+                            rows.last().seq > current.keepThrough &&
+                            rows.sumOf { it.contentJson?.length?.toLong() ?: 0L } > WINDOW_BYTES * 2
+                        ) {
+                            reader.read(moveToLatest(sessionId, window, current)) ?: rows
+                        } else rows
+                    },
             )
         }
             .distinctUntilChanged()
@@ -163,6 +188,8 @@ class MessageSync(
                 }
             }
             .flowOn(io)
+            // Coalesce snapshots at the dispatcher boundary, never individual writes.
+            .conflate()
     }
 
     fun paging(sessionId: String): Flow<MessagePaging> = combine(
@@ -170,7 +197,9 @@ class MessageSync(
             combine(store.messageChanges(sessionId), window) { _, _ ->
                 val history = store.messageHistory(sessionId)
                 // The server having more already answers hasMoreOlder: no need to look for stored rows.
-                history to (history?.hasOlder != true && windowStart(sessionId, window)?.let { store.hasMessagesBefore(sessionId, it) } == true)
+                val older = history?.hasOlder != true &&
+                    windowStart(sessionId, window, history)?.let { store.hasMessagesBefore(sessionId, it) } == true
+                history to older
             }.distinctUntilChanged()
         },
         loadingOlderState.map { sessionId in it },
@@ -269,15 +298,16 @@ class MessageSync(
         syncs.computeIfAbsent(sessionId) { InvalidateSync(scope) { catchUp(sessionId) } }
 
     /**
-     * Brings the stored run up to the server's newest message: the newest
-     * page if nothing is stored, then everything after the run's end.
+     * Small gaps fill forwards. After a long absence, go straight to the
+     * newest page and leave the gap for older paging when possible.
      */
     suspend fun catchUp(sessionId: String) = lock(sessionId).withLock {
         withContext(io) {
             val session = store.session(sessionId) ?: return@withContext
             val cipher = decoder.cipher(session.wrappedDataKey) ?: throw IOException("Session encryption not ready for $sessionId")
             try {
-                if (store.messageHistory(sessionId)?.isLoaded == false) {
+                val history = store.messageHistory(sessionId) ?: return@withContext
+                if (!history.isLoaded) {
                     val page = api.messagesBefore(sessionId, SEQ_BACKWARD_INITIAL_SENTINEL, PAGE_SIZE)
                     val newest = page.messages.map { decoder.message(sessionId, it, cipher) }
                     store.applyNewestPage(sessionId, newest, page.hasMore)
@@ -285,12 +315,18 @@ class MessageSync(
                     if (store.messagesSeq(sessionId) >= session.seq) return@withContext
                 }
                 var afterSeq = store.messagesSeq(sessionId)
+                val largeGap = session.seq - afterSeq > FORWARD_PAGE_SIZE
+                if (largeGap && catchUpFromNewest(sessionId, session.seq, cipher)) return@withContext
                 while (true) {
                     val page = api.messagesAfter(sessionId, afterSeq, FORWARD_PAGE_SIZE)
+                    val maxSeq = page.messages.maxOfOrNull { it.seq } ?: afterSeq
+                    // A reconnect can outrun the session listing. Check the first page in that case.
+                    if (!largeGap && page.hasMore && afterSeq == history.newestSeq &&
+                        catchUpFromNewest(sessionId, maxOf(session.seq, maxSeq), cipher)
+                    ) return@withContext
                     val forward = page.messages.map { decoder.message(sessionId, it, cipher) }
                     store.insertMessages(sessionId, forward)
                     noteStored(sessionId, forward)
-                    val maxSeq = page.messages.maxOfOrNull { it.seq } ?: afterSeq
                     // A page that does not move the cursor would be fetched forever.
                     if (!page.hasMore || maxSeq <= afterSeq) break
                     afterSeq = maxSeq
@@ -307,6 +343,28 @@ class MessageSync(
     }
 
     /**
+     * Avoid downloading and reducing every missed event before the phone
+     * can show live messages. Never skip a possible outbox echo or move a
+     * reader who scrolled back. Recheck both after the network round trip.
+     */
+    private suspend fun catchUpFromNewest(sessionId: String, target: Long, cipher: PayloadCipher): Boolean {
+        fun canMove() = windows[sessionId]?.value?.following != false && !store.hasOutbox(sessionId)
+        if (!canMove()) return false
+        val page = api.messagesBefore(sessionId, SEQ_BACKWARD_INITIAL_SENTINEL, PAGE_SIZE)
+        val oldest = page.messages.minOfOrNull { it.seq } ?: return false
+        if (!page.hasMore || page.messages.maxOf { it.seq } < target) return false
+        val newest = page.messages.map { decoder.message(sessionId, it, cipher) }
+        val moved = store.transaction {
+            val now = store.messageHistory(sessionId) ?: return@transaction false
+            if (oldest <= now.newestSeq + 1 || !canMove()) return@transaction false
+            store.applyNewestPage(sessionId, newest, hasOlder = true)
+            true
+        }
+        if (moved) noteStored(sessionId, newest)
+        return moved
+    }
+
+    /**
      * Shows one page more of the chat's history (scrolling back): stored
      * messages beyond the window first, then a page from the server. True
      * only when the chat gained messages: a caller paging automatically
@@ -314,17 +372,17 @@ class MessageSync(
      */
     suspend fun loadOlder(sessionId: String): Boolean {
         val window = window(sessionId)
-        val earlier = withContext(io) {
-            windowStart(sessionId, window)?.let { start -> store.windowStartSeq(sessionId, PAGE_SIZE, PAGE_BYTES, beforeSeq = start) }
-        }
-        if (earlier != null) {
-            window.value = earlier
+        fun widen(): Boolean {
+            val start = windowStart(sessionId, window) ?: return false
+            val earlier = store.windowStartSeq(sessionId, PAGE_SIZE, PAGE_BYTES, beforeSeq = start) ?: return false
+            val history = store.messageHistory(sessionId) ?: return false
+            if (earlier < history.oldestSeq) return false
+            window.update { it.copy(start = earlier, keepThrough = history.newestSeq + WINDOW_SIZE) }
             return true
         }
+        if (withContext(io) { widen() }) return true
         if (fetchOlderPage(sessionId) == 0) return false
-        // The page just stored is the oldest there is: the chat now starts at it.
-        withContext(io) { store.messageHistory(sessionId) }?.let { window.value = it.oldestSeq }
-        return true
+        return withContext(io) { widen() }
     }
 
     /**

@@ -136,6 +136,16 @@ class HappyStoreSyncTest {
     }
 
     @Test
+    fun postConfirmationChecksTheEchoAtTheReturnedSequence() {
+        store.upsertSessions(listOf(session()))
+        store.applyNewestPage("s", listOf(message(860_094, "mine")), hasOlder = true)
+        store.enqueueOutbox(listOf(outbox("mine"), outbox("other")))
+        store.markOutboxSent("s", mapOf("mine" to ("m" to 860_094L), "other" to ("n" to 860_095L)))
+        assertEquals("other", store.outbox("s").single().localId)
+        assertEquals(OutboxState.SENT, store.outbox("s").single().state)
+    }
+
+    @Test
     fun anInterruptedSendIsQueuedAgain() {
         store.upsertSessions(listOf(session()))
         store.enqueueOutbox(listOf(outbox("l1")))

@@ -145,6 +145,9 @@ class ReducerState(private val now: () -> Long = System::currentTimeMillis) {
     val todos: List<TodoItem>? get() = latestTodos?.first
     val usage: ContextUsage? get() = latestUsage?.usage
 
+    /** A replacement window must not reuse Compose keys for unrelated messages. */
+    internal fun freshWindow(): ReducerState = ReducerState(now).also { it.nextId = nextId }
+
     private fun allocateId(): String = "m${nextId++}"
 
     /**

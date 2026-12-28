@@ -354,6 +354,7 @@ private fun ChatRoute(
             // AgentInput.tsx: a failed stop shakes the button rather than raising an alert.
             onAbort = { actions.abort(sessionId) },
             loadOlder = { account?.messages?.loadOlder(sessionId) ?: false },
+            onNewestVisibleChange = { account?.messages?.setFollowingLatest(sessionId, it) },
             onPermission = { answer, mode ->
                 actions.answerPermission(sessionId, answer)
                 if (mode != null) actions.setModes(sessionId, mapOf(AgentModeField.PERMISSION_MODE to mode))

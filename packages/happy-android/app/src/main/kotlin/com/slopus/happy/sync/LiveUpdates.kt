@@ -95,8 +95,7 @@ class LiveUpdates(
 
     private fun newMessage(update: ApiNewMessageUpdate) {
         val sessionId = update.sid
-        val session = store.session(sessionId)
-        val cipher = session?.let { decoder.cipher(it.wrappedDataKey) }
+        val cipher = store.sessionDataKey(sessionId)?.let(decoder::cipher)
         if (cipher == null) {
             // A session this device has not listed yet: the listing brings it.
             requestSync()

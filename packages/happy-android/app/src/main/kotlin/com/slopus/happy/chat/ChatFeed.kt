@@ -116,11 +116,13 @@ class ChatReduction(private val now: () -> Long = System::currentTimeMillis) {
         // A send whose echo arrived is the same message under its server id.
         fed.removeAll { it !in present && it in echoed }
         if (fed.isNotEmpty() && !present.containsAll(fed)) {
-            // Records were deleted (or a failed send discarded): start over rather than unwind the reducer.
-            reducer = ReducerState(now)
+            // The live window advanced, a record was deleted or a send was discarded.
+            reducer = reducer.freshWindow()
             fed.clear()
             messages.clear()
             rows.clear()
+            times.clear()
+            snapshot = ChatSnapshot()
             lastAgentState = null
         }
         val agentState = session?.agentState
