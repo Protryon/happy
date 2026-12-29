@@ -45,6 +45,7 @@ import { emitReadyIfIdle } from './emitReadyIfIdle';
 import { enqueueCodexUserText, isCodexClearText } from './codexClearCommand';
 import { downloadCodexFileEventAttachment } from './utils/attachmentEvents';
 import { prepareCodexImageInputItems } from './utils/imageInput';
+import { commandPreview } from './utils/commandPreview';
 import { createSerialAsyncHandler } from './utils/serialAsyncHandler';
 import { buildCodexThreadBackfillEnvelopes } from './utils/threadImageBackfill';
 import {
@@ -819,7 +820,11 @@ export async function runCodex(opts: {
     // Event handler: same EventMsg types as the legacy MCP server — no changes needed
     client.setRateLimitsHandler(applyRateLimits);
     client.setEventHandler((msg) => {
-        logger.debug(`[Codex] Event: ${JSON.stringify(msg)}`);
+        if (msg.type === 'exec_command_begin' || msg.type === 'exec_command_end') {
+            logger.debugLargeJson('[Codex] Event', msg);
+        } else {
+            logger.debug(`[Codex] Event: ${JSON.stringify(msg)}`);
+        }
         const isSubagentScopedEvent = hasCodexSubagentReference(msg as Record<string, unknown>);
 
         // Add messages to the ink UI buffer based on message type
@@ -830,7 +835,7 @@ export async function runCodex(opts: {
         } else if (msg.type === 'agent_reasoning' && !isSubagentScopedEvent) {
             messageBuffer.addMessage(`[Thinking] ${(msg as any).text.substring(0, 100)}...`, 'system');
         } else if (msg.type === 'exec_command_begin') {
-            messageBuffer.addMessage(`Executing: ${(msg as any).command}`, 'tool');
+            messageBuffer.addMessage(`Executing: ${commandPreview(msg.command).text}`, 'tool');
         } else if (msg.type === 'exec_command_end') {
             const output = (msg as any).output || (msg as any).error || 'Command completed';
             const truncatedOutput = output.substring(0, 200);

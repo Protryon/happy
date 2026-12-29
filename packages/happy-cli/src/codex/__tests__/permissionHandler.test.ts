@@ -64,6 +64,26 @@ describe('CodexPermissionHandler', () => {
         await expect(pending).resolves.toEqual({ decision: 'abort' });
     });
 
+    it('keeps a full command review separate from a shortened chat preview', async () => {
+        const { session, getState } = createSessionMock();
+        const handler = new CodexPermissionHandler(session as any);
+        const command = ['bash', '-lc', 'x'.repeat(80_000) + ' && echo end'];
+        const pending = handler.handleToolCall('thread:cmd', 'CodexBash', { command });
+        const [id] = Object.keys(getState().requests);
+        expect(id).not.toBe('thread:cmd');
+        expect(getState().requests[id].arguments.command).toEqual(command);
+
+        const [, respond] = session.rpcHandlerManager.registerHandler.mock.calls[0];
+        await respond({ id, approved: false, decision: 'denied' });
+        await expect(pending).resolves.toEqual({ decision: 'denied' });
+        expect(getState().requests).toEqual({});
+
+        const small = handler.handleToolCall('thread:short', 'CodexBash', { command: ['pwd'] });
+        expect(Object.keys(getState().requests)).toEqual(['thread:short']);
+        handler.abortAll();
+        await expect(small).resolves.toEqual({ decision: 'abort' });
+    });
+
     it('does NOT auto-approve a crafted tool name containing change_title as substring', async () => {
         const { session } = createSessionMock();
         const handler = new CodexPermissionHandler(session as any);

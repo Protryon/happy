@@ -1379,6 +1379,7 @@ describe('CodexAppServerClient sandbox integration', () => {
 
         await expect(client.sendTurnAndWait('run pwd')).resolves.toEqual({ aborted: false });
 
+        expect(events.find(event => event.type === 'exec_command_begin')).not.toHaveProperty('description');
         expect(events).toEqual(expect.arrayContaining([
             expect.objectContaining({ type: 'task_started', turn_id: 'turn-raw-1' }),
             expect.objectContaining({ type: 'exec_command_begin', callId: 'thread-raw-1:call-1' }),

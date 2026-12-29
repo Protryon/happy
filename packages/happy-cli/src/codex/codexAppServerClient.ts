@@ -470,7 +470,6 @@ export class CodexAppServerClient {
                 callId,
                 command: item.command,
                 cwd: item.cwd,
-                description: item.command,
             });
             return true;
         }

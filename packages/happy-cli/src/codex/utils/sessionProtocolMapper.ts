@@ -11,6 +11,7 @@ import {
 } from '@slopus/happy-wire';
 import type { Thread, ThreadItem, ThreadTurn } from '../codexAppServerTypes';
 import { stripHappySystemBlocks } from '../codexPrompt';
+import { commandPreview } from './commandPreview';
 
 export type CodexTurnState = {
     currentTurnId: string | null;
@@ -277,7 +278,9 @@ function pickStringArray(value: unknown): string[] {
 }
 
 function shortText(value: string, max = 80): string {
-    return value.length > max ? `${value.slice(0, max - 3)}...` : value;
+    if (value.length <= max) return value;
+    const prefix = value.slice(0, max - 3).replace(/[\uD800-\uDBFF]$/, '');
+    return `${prefix}...`;
 }
 
 function collabToolTitle(tool: string | undefined, prompt: string | undefined): string {
@@ -490,23 +493,8 @@ function collabArgs(
     };
 }
 
-function summarizeCommand(command: unknown): string | null {
-    if (typeof command === 'string' && command.trim().length > 0) {
-        return command;
-    }
-    if (Array.isArray(command)) {
-        const cmd = command.map(v => String(v)).join(' ').trim();
-        return cmd.length > 0 ? cmd : null;
-    }
-    return null;
-}
-
-function commandToTitle(command: string | null): string {
-    if (!command) {
-        return 'Run command';
-    }
-    const short = command.length > 80 ? `${command.slice(0, 77)}...` : command;
-    return `Run \`${short}\``;
+function commandToTitle(command: string): string {
+    return command.trim() ? `Run \`${shortText(command)}\`` : 'Run command';
 }
 
 export function turnTimestampMs(turn: ThreadTurn): number {
@@ -699,7 +687,7 @@ export function mapCodexThreadItemToSessionEnvelopes(
         }
         case 'commandExecution': {
             const envelopes: SessionEnvelope[] = [];
-            const command = typeof item.command === 'string' ? item.command : '';
+            const { text: command } = commandPreview(item.command);
             emitHistoricalToolCall(
                 envelopes,
                 turn,
@@ -1232,12 +1220,9 @@ function mapCodexMcpMessageToSessionEnvelopesInner(message: Record<string, unkno
     // tool-call-start too would create a duplicate tool call card.
     if (type === 'exec_command_begin') {
         const call = pickCallId(message);
-        const { call_id: _callIdSnake, callId: _callIdCamel, type: _type, ...args } = message;
-
-        const command = summarizeCommand((args as Record<string, unknown>).command);
-        const description = typeof (args as Record<string, unknown>).description === 'string'
-            ? ((args as Record<string, string>).description)
-            : (command ?? 'Execute command');
+        const { call_id: _callIdSnake, callId: _callIdCamel, type: _type, description, ...args } = message;
+        const { text, truncated } = commandPreview(args.command);
+        const title = commandToTitle(text);
 
         const envelopes: SessionEnvelope[] = [];
         maybeEmitSubagentStart(subagent, opts, startedSubagents, activeSubagents, subagentTitles, envelopes);
@@ -1246,9 +1231,11 @@ function mapCodexMcpMessageToSessionEnvelopesInner(message: Record<string, unkno
                 t: 'tool-call-start',
                 call,
                 name: 'CodexBash',
-                title: commandToTitle(command),
-                description,
-                args: args as Record<string, unknown>,
+                title,
+                description: typeof description === 'string' && description !== args.command && description !== text
+                    ? shortText(description, 256) : title,
+                // Legacy parsed_cmd entries can also embed the entire script.
+                args: truncated ? { command: text, cwd: args.cwd } : args,
             }, opts)
         );
         return {

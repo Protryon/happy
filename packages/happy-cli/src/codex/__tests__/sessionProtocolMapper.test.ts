@@ -459,6 +459,81 @@ describe('mapCodexMcpMessageToSessionEnvelopes', () => {
         }
     });
 
+    it('keeps ordinary argv and a distinct description without copying it into args', () => {
+        const command = ['bash', '-lc', 'ls -la'];
+        const parsed_cmd = [{ type: 'list_files', cmd: 'ls -la' }];
+        const { envelopes } = mapCodexMcpMessageToSessionEnvelopes(
+            { type: 'exec_command_begin', call_id: 'c1', command, parsed_cmd, description: 'List files' },
+            { currentTurnId: 'turn-1' },
+        );
+        expect(envelopes[0].ev).toEqual({
+            t: 'tool-call-start', call: 'c1', name: 'CodexBash', title: 'Run `bash -lc ls -la`',
+            description: 'List files', args: { command, parsed_cmd },
+        });
+    });
+
+    it('retains a command up to 4 KiB exactly once and marks longer previews', () => {
+        const atLimit = 'é'.repeat(2048);
+        for (const command of [atLimit, atLimit + 'x']) {
+            const { envelopes } = mapCodexMcpMessageToSessionEnvelopes(
+                { type: 'exec_command_begin', callId: 'cmd', command, description: command },
+                { currentTurnId: 'turn' },
+            );
+            const ev = envelopes[0].ev;
+            if (ev.t !== 'tool-call-start') throw new Error('Expected a command');
+            expect(ev.args).not.toHaveProperty('description');
+            expect(ev.description).toBe(ev.title);
+            if (command === atLimit) {
+                expect(ev.args.command).toBe(command);
+            } else {
+                expect(ev.args.command).toContain('[command truncated]');
+                expect(Buffer.byteLength(String(ev.args.command))).toBeLessThanOrEqual(4096);
+            }
+        }
+    });
+
+    it('bounds the whole shell event for inline scripts, including legacy copies of the command', () => {
+        const script = "cat > state.json <<'EOF'\n" + JSON.stringify({ data: 'x'.repeat(80_000) }) + '\nEOF';
+        for (const command of [script, ['bash', '-lc', script]]) {
+            const input = {
+                type: 'exec_command_begin', callId: 'thread:cmd', command, cwd: '/tmp',
+                description: script, parsed_cmd: [{ type: 'unknown', cmd: script }],
+            };
+            const { envelopes } = mapCodexMcpMessageToSessionEnvelopes(input, { currentTurnId: 'turn-1' });
+            const ev = envelopes[0].ev;
+            if (ev.t !== 'tool-call-start') throw new Error('Expected a command');
+            expect(Buffer.byteLength(JSON.stringify(envelopes))).toBeLessThan(5 * 1024);
+            expect(ev.call).toBe('thread:cmd');
+            expect(ev.args.cwd).toBe('/tmp');
+            expect(ev.args.command).toContain('cat > state.json');
+            expect(ev.args.command).toContain('[command truncated]');
+            expect(ev.args).not.toHaveProperty('description');
+            expect(input.command).toBe(command);
+            expect(input.parsed_cmd[0].cmd).toBe(script);
+        }
+    });
+
+    it('uses the same Unicode-safe command preview for live events and resumed history', () => {
+        const command = 'x'.repeat(76) + '🚀'.repeat(10_000);
+        const live = mapCodexMcpMessageToSessionEnvelopes(
+            { type: 'exec_command_begin', callId: 'cmd', command, cwd: '/tmp' },
+            { currentTurnId: 'turn' },
+        ).envelopes[0].ev;
+        const history = mapCodexThreadToSessionEnvelopes({
+            turns: [{ id: 'turn', items: [{ id: 'cmd', type: 'commandExecution', command, cwd: '/tmp' }] }],
+        });
+        const replay = history[1].ev;
+        if (live.t !== 'tool-call-start' || replay.t !== 'tool-call-start') throw new Error('Expected a command');
+        expect(Buffer.byteLength(String(live.args.command))).toBeLessThanOrEqual(4096);
+        expect(replay.args).toEqual(live.args);
+        expect(Buffer.byteLength(JSON.stringify(history))).toBeLessThan(5 * 1024);
+        for (const field of [live.title, live.description, live.args.command, replay.title, replay.description]) {
+            expect(field).not.toMatch(/[\uD800-\uDFFF\uFFFD]/u);
+        }
+        expect(history[1].id).toBe('cmd:start');
+        expect(history[2].ev).toEqual({ t: 'tool-call-end', call: 'cmd' });
+    });
+
     it('maps token_count messages to usage-only session envelopes', () => {
         const result = mapCodexMcpMessageToSessionEnvelopes(
             { type: 'token_count', total_tokens: 10 },

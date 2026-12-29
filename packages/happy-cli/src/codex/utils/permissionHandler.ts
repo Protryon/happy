@@ -5,7 +5,9 @@
  * Extends BasePermissionHandler with Codex-specific configuration.
  */
 
+import { randomUUID } from 'node:crypto';
 import { logger } from "@/ui/logger";
+import { commandPreview } from './commandPreview';
 import { ApiSessionClient } from "@/api/apiSession";
 import type { AgentState } from "@/api/types";
 import {
@@ -98,9 +100,15 @@ export class CodexPermissionHandler extends BasePermissionHandler {
             return { decision: 'approved' };
         }
 
+        // Clients join permissions to tool cards by ID and may keep the card's
+        // input. A truncated preview must never replace the command under review.
+        const separateReview = toolName === 'CodexBash' && input !== null && typeof input === 'object'
+            && 'command' in input && commandPreview(input.command).truncated;
+        const requestId = separateReview ? randomUUID() : toolCallId;
+
         return new Promise<PermissionResult>((resolve, reject) => {
             // Store the pending request
-            this.pendingRequests.set(toolCallId, {
+            this.pendingRequests.set(requestId, {
                 resolve,
                 reject,
                 toolName,
@@ -108,9 +116,9 @@ export class CodexPermissionHandler extends BasePermissionHandler {
             });
 
             // Update agent state with pending request
-            this.addPendingRequestToState(toolCallId, toolName, input);
+            this.addPendingRequestToState(requestId, toolName, input);
 
-            logger.debug(`${this.getLogPrefix()} Permission request sent for tool: ${toolName} (${toolCallId})`);
+            logger.debug(`${this.getLogPrefix()} Permission request sent for tool: ${toolName} (${requestId})`);
         });
     }
 }
