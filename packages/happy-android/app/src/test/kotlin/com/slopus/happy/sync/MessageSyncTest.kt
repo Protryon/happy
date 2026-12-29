@@ -477,6 +477,40 @@ class MessageSyncTest {
         open.cancel()
     }
 
+    /** Huge outputs: the chat opens on its newest few, so what is scrolled back to is most of what is there. */
+    @Test
+    fun whatWasScrolledBackToStaysAfterReturningToTheNewest() = runBlocking {
+        session(1)
+        sync.catchUp("s")
+        val output = "x".repeat(300 * 1024)
+        fun row(seq: Long) = MessageRecord("s", seq, "m$seq", null, output, seq, seq)
+        store.insertMessages("s", (2L..61L).map(::row))
+        val open = scope.launch { sync.messages("s").collect {} }
+        suspend fun first() = sync.messages("s").first().first().seq
+        val opened = first()
+        assertTrue(opened > 40)
+
+        sync.setFollowingLatest("s", false)
+        repeat(3) { assertTrue(sync.loadOlder("s")) }
+        val reached = first()
+        assertTrue(reached < opened - 15)
+        // Down to the newest message, a little up, and down again.
+        sync.setFollowingLatest("s", true)
+        assertEquals(reached, first())
+        sync.setFollowingLatest("s", false)
+        sync.setFollowingLatest("s", true)
+        assertEquals(reached, first())
+        // The agent goes on.
+        store.insertLiveMessage("s", MessageRecord("s", 62, "m62", null, "{}", 62, 62))
+        assertEquals(reached, first())
+
+        // A long stream may let go of the oldest, but never back to what the chat opened with.
+        for (seq in 63L..300L) store.insertLiveMessage("s", MessageRecord("s", seq, "m$seq", null, "{}", seq, seq))
+        val later = first()
+        assertTrue("$later", later in reached..<opened)
+        open.cancel()
+    }
+
     @Test
     fun liveAppendsAdvanceInBatchesAndLeaveHistoryPageable() = runBlocking {
         session(100)

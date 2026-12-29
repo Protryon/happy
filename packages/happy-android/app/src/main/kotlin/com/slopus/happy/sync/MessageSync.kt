@@ -91,15 +91,20 @@ class MessageSync(
     // Keep a reader's place while scrolled back. At the live end, let a window
     // grow by a batch before advancing it: dropping one row on every append
     // would force ChatReduction to rebuild on every message. A page explicitly
-    // loaded (including to fill a short screen) gets the same room to grow.
-    private data class Window(val start: Long? = null, val following: Boolean = true, val keepThrough: Long = 0)
+    // loaded (including to fill a short screen) gets the same room to grow,
+    // wherever the reader goes meanwhile. A chat scrolled back over once then
+    // keeps more: of huge outputs, the opening window is only a few rows.
+    private data class Window(val start: Long? = null, val following: Boolean = true, val keepThrough: Long = 0, val widened: Boolean = false) {
+        val rows: Int get() = if (widened) WIDENED_SIZE else WINDOW_SIZE
+        val bytes: Long get() = if (widened) WIDENED_BYTES else WINDOW_BYTES
+    }
     private val windows = ConcurrentHashMap<String, MutableStateFlow<Window>>()
 
     private fun window(sessionId: String) = windows.computeIfAbsent(sessionId) { MutableStateFlow(Window()) }
 
     fun setFollowingLatest(sessionId: String, following: Boolean) {
         windows[sessionId]?.update {
-            if (it.following == following) it else it.copy(following = following, keepThrough = 0)
+            if (it.following == following) it else it.copy(following = following)
         }
     }
 
@@ -114,14 +119,14 @@ class MessageSync(
         val start = current.start
         if (start != null && start >= history.oldestSeq) {
             if (!current.following || history.newestSeq <= current.keepThrough) return start
-            if (history.newestSeq - start < WINDOW_SIZE * 2) {
+            if (history.newestSeq - start < current.rows * 2) {
                 // An old window can still be current after a burst of hundreds of
                 // large outputs. Check lengths before copying them into Kotlin.
                 // Normal live appends are small enough to check after the read.
                 if (reader == null) return start
                 val unread = history.newestSeq - maxOf(start - 1, reader.newestSeq ?: 0)
-                if (unread * StoredJson.MAX_READ_BYTES <= WINDOW_BYTES) return start
-                val fits = store.windowStartSeq(sessionId, WINDOW_SIZE * 2, WINDOW_BYTES * 2, beforeSeq = history.newestSeq + 1)
+                if (unread * StoredJson.MAX_READ_BYTES <= current.bytes) return start
+                val fits = store.windowStartSeq(sessionId, current.rows * 2, current.bytes * 2, beforeSeq = history.newestSeq + 1)
                 if (fits == null || fits <= start) return start
             }
         }
@@ -129,7 +134,7 @@ class MessageSync(
     }
 
     private fun moveToLatest(sessionId: String, window: MutableStateFlow<Window>, current: Window, through: Long): Long? {
-        val newest = store.windowStartSeq(sessionId, WINDOW_SIZE, WINDOW_BYTES, beforeSeq = through + 1)
+        val newest = store.windowStartSeq(sessionId, current.rows, current.bytes, beforeSeq = through + 1)
         window.compareAndSet(current, current.copy(start = newest, keepThrough = 0))
         return window.value.start
     }
@@ -180,7 +185,7 @@ class MessageSync(
                         // String length is a cheap lower bound on the UTF-8 byte count.
                         if (current.following && current.start == start && rows.isNotEmpty() &&
                             rows.last().seq > current.keepThrough &&
-                            rows.sumOf { it.contentJson?.length?.toLong() ?: 0L } > WINDOW_BYTES * 2
+                            rows.sumOf { it.contentJson?.length?.toLong() ?: 0L } > current.bytes * 2
                         ) {
                             reader.read(moveToLatest(sessionId, window, current, through), through) ?: rows
                         } else rows
@@ -398,7 +403,7 @@ class MessageSync(
             val earlier = store.windowStartSeq(sessionId, PAGE_SIZE, PAGE_BYTES, beforeSeq = start) ?: return false
             val history = store.messageHistory(sessionId) ?: return false
             if (earlier < history.oldestSeq) return false
-            window.update { it.copy(start = earlier, keepThrough = history.newestSeq + WINDOW_SIZE) }
+            window.update { it.copy(start = earlier, keepThrough = history.newestSeq + WINDOW_SIZE, widened = true) }
             return true
         }
         if (withContext(io) { widen() }) return true
@@ -494,6 +499,9 @@ class MessageSync(
          * before it is parsed; a chat of huge tool outputs opens on fewer.
          */
         const val WINDOW_BYTES = 4L * 1024 * 1024
+        /** What a chat keeps of its newest messages once the user has scrolled back in it. */
+        const val WIDENED_SIZE = 600
+        const val WIDENED_BYTES = 8L * 1024 * 1024
         /** The most stored JSON one scroll back adds to an open chat. */
         const val PAGE_BYTES = 2L * 1024 * 1024
         /** How long a closed chat keeps how far back it was scrolled. */
