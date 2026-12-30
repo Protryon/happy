@@ -413,10 +413,13 @@ class MessageSync(
 
     /**
      * One page of history before the stored run, stored without widening any
-     * window: the count of messages it added. No-op (0) while a load is in
-     * flight or when history is complete.
+     * window: the count of messages it added (1 for stored ones it reached,
+     * without a request). No-op (0) while a load is in flight or when history
+     * is complete.
      */
     private suspend fun fetchOlderPage(sessionId: String): Int {
+        // What an earlier visit stored is never downloaded again.
+        if (withContext(io) { store.joinStoredOlder(sessionId) }) return 1
         val history = withContext(io) { store.messageHistory(sessionId) } ?: return 0
         if (!history.isLoaded || history.oldestSeq <= 1 || !history.hasOlder) return 0
         if (!markLoading(sessionId)) return 0
@@ -449,13 +452,16 @@ class MessageSync(
     /**
      * After a visit, history fills in without the user scrolling: up to
      * [MAX_PREFETCH_ATTEMPTS] pages per session per sign-in, failures
-     * included, so repeated visits cannot restart unlimited speculative work.
+     * included, so repeated visits cannot restart unlimited speculative work,
+     * and none once [PREFETCH_ENOUGH] are stored, however often the app starts.
      * Scrolling back still loads further on demand.
      */
     suspend fun prefetchOlder(sessionId: String) {
         if (!prefetching.add(sessionId)) return
         try {
             while ((prefetchAttempts[sessionId] ?: 0) < MAX_PREFETCH_ATTEMPTS) {
+                val history = withContext(io) { store.messageHistory(sessionId) }
+                if (history?.isLoaded == true && history.newestSeq - history.oldestSeq + 1 >= PREFETCH_ENOUGH) return
                 prefetchAttempts.merge(sessionId, 1, Int::plus)
                 // Stored, not shown: the open chat's window stays as it is.
                 val advanced = try {
@@ -491,6 +497,8 @@ class MessageSync(
         const val PAGE_SIZE = 100
         const val FORWARD_PAGE_SIZE = 500
         const val MAX_PREFETCH_ATTEMPTS = 5
+        /** The newest page and [MAX_PREFETCH_ATTEMPTS] older ones. */
+        const val PREFETCH_ENOUGH = PAGE_SIZE * (MAX_PREFETCH_ATTEMPTS + 1)
         /** Newest stored messages an open chat shows before the user scrolls back. */
         const val WINDOW_SIZE = 200
         /**

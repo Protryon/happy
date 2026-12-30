@@ -440,6 +440,27 @@ class HappyStore(@Volatile private var helper: SQLiteOpenHelper) {
     }
 
     /**
+     * Moves the run back over the stored rows right before it: an earlier
+     * run, cut off by a jump to the newest page ([applyNewestPage]) and now
+     * paged back to. Only consecutive seqs count, so no message is missed.
+     * Returns whether there were any; if not, older ones must be fetched.
+     */
+    fun joinStoredOlder(sessionId: String): Boolean = transaction {
+        val history = messageHistory(sessionId) ?: return@transaction false
+        if (!history.isLoaded) return@transaction false
+        val before = history.oldestSeq - 1
+        val adjacent = query("SELECT 1 FROM messages WHERE session_id = ? AND seq = ?", arrayOf(sessionId, before.toString())) { c -> c.moveToFirst() }
+        if (!adjacent) return@transaction false
+        val oldest = query(
+            "SELECT seq FROM messages AS m WHERE session_id = ? AND seq <= ? AND NOT EXISTS " +
+                "(SELECT 1 FROM messages WHERE session_id = m.session_id AND seq = m.seq - 1) ORDER BY seq DESC LIMIT 1",
+            arrayOf(sessionId, before.toString()),
+        ) { c -> if (c.moveToFirst()) c.getLong(0) else before }
+        updateHistory(sessionId, oldest = oldest, newest = history.newestSeq, hasOlder = history.hasOlder && oldest > 1)
+        true
+    }
+
+    /**
      * The server deleted this session's messages before [beforeSeq]: drops
      * them here, cached ones outside the run included, and ends the run's
      * history there. A run wholly before it starts over at the next catch-up.

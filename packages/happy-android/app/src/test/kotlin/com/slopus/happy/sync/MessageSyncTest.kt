@@ -57,6 +57,12 @@ class MessageSyncTest {
         sync = MessageSync(api, store, RecordDecoder(server.encryption), scope, Dispatchers.IO, prefetchPauseMs = 0)
     }
 
+    /** The same store and server after the app was killed. */
+    private fun freshSync(): MessageSync {
+        val api = SyncApi(HappyHttp(OkHttpClient(), serverUrl = { server.url }, clientId = "android/test"), server.token)
+        return MessageSync(api, store, RecordDecoder(server.encryption), scope, Dispatchers.IO, prefetchPauseMs = 0)
+    }
+
     @After
     fun tearDown() {
         scope.cancelAndAwait()
@@ -475,6 +481,46 @@ class MessageSyncTest {
         assertTrue(sync.loadOlder("s"))
         assertEquals(401L, sync.messages("s").first().first().seq)
         open.cancel()
+    }
+
+    /** A busy chat is far behind at every visit: what an earlier visit downloaded is never downloaded again. */
+    @Test
+    fun messagesStoredBeforeAJumpAreNotDownloadedAgain() = runBlocking {
+        session(1_000)
+        sync.catchUp("s")
+        sync.prefetchOlder("s")
+        assertEquals(401L, store.messageHistory("s")!!.oldestSeq)
+
+        repeat(2) { visit ->
+            append(700)
+            val newest = 1_700L + visit * 700
+            // A fresh process: only what is stored is left.
+            val fresh = freshSync()
+            val before = messageRequests().size
+            fresh.catchUp("s")
+            assertEquals((newest - 99..newest).toList(), seqs())
+            fresh.prefetchOlder("s")
+            while (store.messageHistory("s")!!.oldestSeq > 401) assertTrue(fresh.loadOlder("s"))
+            assertEquals((401L..newest).toList(), seqs())
+            // The 700 new ones, by the hundred, one page overlapping at most.
+            val pages = messageRequests().drop(before)
+            assertTrue("${pages.size}", pages.size <= 8)
+            assertTrue(pages.all { (it.url.queryParameter("before_seq") ?: "9999999").toLong() > newest - 700 })
+        }
+        // And what was never downloaded still is.
+        while (store.messageHistory("s")!!.hasOlder) sync.loadOlder("s")
+        assertEquals((1L..2_400L).toList(), seqs())
+    }
+
+    @Test
+    fun aVisitWithPlentyStoredFetchesNoOlderPagesAhead() = runBlocking {
+        session(2_000)
+        sync.catchUp("s")
+        sync.prefetchOlder("s")
+        val requests = messageRequests().size
+        freshSync().prefetchOlder("s")
+        assertEquals(requests, messageRequests().size)
+        assertTrue(store.messageHistory("s")!!.hasOlder)
     }
 
     /** Huge outputs: the chat opens on its newest few, so what is scrolled back to is most of what is there. */
