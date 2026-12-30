@@ -128,7 +128,9 @@ class MachineOps internal constructor(
      */
     suspend fun stopSession(machineId: String, sessionId: String): OpResult = try {
         val result = rpc.machineRpc(machineId, "stop-session", buildJsonObject { put("sessionId", sessionId) })
-        OpResult(true, (result as? JsonObject)?.string("message"))
+        // A daemon that doesn't have the session answers with an error of its own.
+        val error = (result as? JsonObject)?.string("error")
+        if (error != null) OpResult(false, error) else OpResult(true, (result as? JsonObject)?.string("message"))
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {

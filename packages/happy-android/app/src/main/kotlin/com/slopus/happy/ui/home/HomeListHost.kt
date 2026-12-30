@@ -35,6 +35,7 @@ import com.slopus.happy.ui.components.AlertButton
 import com.slopus.happy.ui.components.HappyAlert
 import com.slopus.happy.ui.components.confirm
 import com.slopus.happy.ui.session.DuplicateSheet
+import com.slopus.happy.ui.session.LinkAgentsSheet
 
 /** What [HomeListHost] hands its content: the list's state and its wiring. */
 class HomeListScope(
@@ -89,6 +90,7 @@ fun HomeListHost(graph: AppGraph, navigation: HomeNavigation, phone: Boolean = f
     var alert by remember { mutableStateOf<Alert?>(null) }
     val showAlert = remember { { next: Alert -> alert = next } }
     var duplicating by remember { mutableStateOf<Session?>(null) }
+    var linking by remember { mutableStateOf<Session?>(null) }
     val menus = rememberSessionMenus(
         services = services,
         continuationExperiments = settings.expResumeSession,
@@ -96,6 +98,7 @@ fun HomeListHost(graph: AppGraph, navigation: HomeNavigation, phone: Boolean = f
         onOpenSession = onOpenSession,
         onDetails = navigation.onDetails,
         onDuplicate = { duplicating = it },
+        onLinkAgents = { linking = it },
         showAlert = showAlert,
     )
     // A refusal no screen waited on, said once here (iOS a4049a03a).
@@ -194,6 +197,7 @@ fun HomeListHost(graph: AppGraph, navigation: HomeNavigation, phone: Boolean = f
     ProvideAvatarSettings(settings) {
         content(HomeListScope(state, connection, settings.sessionListGrouping, callbacks, actions, update, navigation, listState, syncing, migration))
     }
+    linking?.let { LinkAgentsSheet(it, services.linker, onDismiss = { linking = null }) }
     duplicating?.let { session ->
         DuplicateSheet(
             source = session.forkSource(),

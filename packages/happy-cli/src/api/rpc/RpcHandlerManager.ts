@@ -15,6 +15,7 @@ import { Socket } from 'socket.io-client';
 
 export class RpcHandlerManager {
     private handlers: RpcHandlerMap = new Map();
+    private rawHandlers = new Map<string, (params: string) => Promise<string>>();
     private readonly scopePrefix: string;
     private readonly encryptionKey: Uint8Array;
     private readonly encryptionVariant: 'legacy' | 'dataKey';
@@ -47,6 +48,18 @@ export class RpcHandlerManager {
         }
     }
 
+    /**
+     * Register a handler whose params and answer are sealed with a key of its
+     * own (agent links): it gets them as they came, and returns what is sent.
+     */
+    registerRawHandler(method: string, handler: (params: string) => Promise<string>): void {
+        const prefixedMethod = this.getPrefixedMethod(method);
+        this.rawHandlers.set(prefixedMethod, handler);
+        if (this.socket) {
+            this.socket.emit('rpc-register', { method: prefixedMethod });
+        }
+    }
+
     unregisterHandler(method: string): void {
         const prefixedMethod = this.getPrefixedMethod(method);
         this.handlers.delete(prefixedMethod);
@@ -65,6 +78,9 @@ export class RpcHandlerManager {
         request: RpcRequest,
     ): Promise<any> {
         try {
+            const rawHandler = this.rawHandlers.get(request.method);
+            if (rawHandler) return await rawHandler(request.params);
+
             const handler = this.handlers.get(request.method);
 
             if (!handler) {
@@ -99,7 +115,7 @@ export class RpcHandlerManager {
 
     onSocketConnect(socket: Socket): void {
         this.socket = socket;
-        for (const [prefixedMethod] of this.handlers) {
+        for (const prefixedMethod of [...this.handlers.keys(), ...this.rawHandlers.keys()]) {
             socket.emit('rpc-register', { method: prefixedMethod });
         }
     }

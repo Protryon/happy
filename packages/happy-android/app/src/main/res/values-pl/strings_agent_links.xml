@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="link_agents_action">Połącz agentów…</string>
+    <string name="link_agents_title">Połącz agentów</string>
+    <string name="link_agents_subtitle">Pozwól temu agentowi pisać do innych</string>
+    <string name="link_agents_linked_with">Połączono z: %1$s</string>
+    <string name="link_agents_warning">Połączeni agenci mogą wysyłać sobie wiadomości i pliki. Każdy działa na podstawie tego, co otrzyma, z własnymi uprawnieniami, więc łącz tylko agentów, którzy mogą zlecać sobie pracę.</string>
+    <string name="link_agents_outdated">Ta sesja używa starszej wersji Happy CLI. Zaktualizuj CLI na jej komputerze, a potem zakończ i wznów sesję, aby ją połączyć.</string>
+    <string name="link_agents_peer_outdated">Wymaga najnowszego CLI: najpierw zakończ ją i wznów</string>
+    <string name="link_agents_empty">Nie działają żadne inne sesje Claude ani Codex.</string>
+    <string name="link_agents_failed">Nie udało się zaktualizować połączeń</string>
+    <string name="link_agents_unnamed">Czat bez tytułu</string>
+    <string name="link_agents_from">Od: %1$s</string>
+    <string name="session_terminate_action">Zakończ sesję</string>
+    <string name="session_terminate_subtitle">Zatrzymaj agenta i zachowaj sesję, aby wznowić ją później</string>
+    <string name="session_terminate_warning">Proces agenta zostanie teraz zatrzymany razem ze wszystkim, co uruchomił. Rozmowa zostanie zachowana i możesz ją później wznowić na wersji CLI, którą będzie miał wtedy komputer.</string>
+    <string name="session_terminate_done">Sesja zakończona. Wznowić ją teraz?</string>
+    <string name="session_terminate_failed">Nie udało się zakończyć sesji</string>
+</resources>

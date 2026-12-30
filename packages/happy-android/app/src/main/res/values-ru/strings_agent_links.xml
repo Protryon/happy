@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="link_agents_action">Связать агентов…</string>
+    <string name="link_agents_title">Связать агентов</string>
+    <string name="link_agents_subtitle">Разрешить этому агенту писать другим</string>
+    <string name="link_agents_linked_with">Связан с: %1$s</string>
+    <string name="link_agents_warning">Связанные агенты могут отправлять друг другу сообщения и файлы. Каждый действует по полученному со своими правами, поэтому связывайте только тех агентов, которые могут поручать друг другу работу.</string>
+    <string name="link_agents_outdated">Эта сессия работает на старой версии Happy CLI. Обновите CLI на её компьютере, затем завершите и возобновите сессию, чтобы связать её.</string>
+    <string name="link_agents_peer_outdated">Нужна последняя версия CLI: сначала завершите и возобновите</string>
+    <string name="link_agents_empty">Нет других запущенных сессий Claude или Codex.</string>
+    <string name="link_agents_failed">Не удалось обновить связи</string>
+    <string name="link_agents_unnamed">Чат без названия</string>
+    <string name="link_agents_from">От: %1$s</string>
+    <string name="session_terminate_action">Завершить сессию</string>
+    <string name="session_terminate_subtitle">Остановить агента, сохранив сессию, чтобы возобновить её позже</string>
+    <string name="session_terminate_warning">Процесс агента остановится сейчас вместе со всем, что он выполняет. Разговор сохранится, и его можно будет возобновить позже на той версии CLI, которая будет на компьютере.</string>
+    <string name="session_terminate_done">Сессия завершена. Возобновить её сейчас?</string>
+    <string name="session_terminate_failed">Не удалось завершить сессию</string>
+</resources>

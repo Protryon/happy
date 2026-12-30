@@ -60,6 +60,7 @@ import type {
 import type { SandboxConfig } from '@/persistence';
 import { initializeSandbox, wrapForMcpTransport } from '@/sandbox/manager';
 import packageJson from '../../package.json';
+import { delay } from '@/utils/time';
 
 type PendingRequest = {
     resolve: (result: unknown) => void;
@@ -1021,7 +1022,14 @@ export class CodexAppServerClient {
 
     async reconnectAndResumeThread(): Promise<boolean> {
         const threadId = this._threadId;
+        const old = this.process;
+        const exited = !old || old.exitCode !== null || old.signalCode !== null
+            ? Promise.resolve()
+            : new Promise<void>((resolve) => old.once('exit', () => resolve()));
         await this.disconnectInternal({ preserveThreadState: !!threadId });
+        // Codex refuses to resume a thread its old process still has open. That
+        // one is killed after 2 s if it does not leave by itself.
+        await Promise.race([exited, delay(5_000)]);
         await this.connect();
 
         if (!threadId) {
@@ -1029,8 +1037,16 @@ export class CodexAppServerClient {
         }
 
         try {
-            await this.resumeThread({ threadId });
-            return true;
+            for (let attempt = 1; ; attempt++) {
+                try {
+                    await this.resumeThread({ threadId });
+                    return true;
+                } catch (error) {
+                    // `codex` is a wrapper: the real process can outlive it briefly.
+                    if (attempt >= 10 || !String(error).includes('active writer')) throw error;
+                    await delay(500);
+                }
+            }
         } catch (error) {
             logger.warn('[CodexAppServer] Failed to resume thread after reconnect', error);
             this._threadId = null;

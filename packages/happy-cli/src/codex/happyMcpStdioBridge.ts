@@ -1,9 +1,9 @@
 /**
  * Happy MCP STDIO Bridge
  *
- * Minimal STDIO MCP server exposing a single tool `change_title`.
- * On invocation it forwards the tool call to an existing Happy HTTP MCP server
- * using the StreamableHTTPClientTransport.
+ * STDIO MCP server offering whatever tools the session's Happy HTTP MCP server
+ * has: it lists them there and forwards each call, using
+ * StreamableHTTPClientTransport.
  *
  * Configure the target HTTP MCP URL via env var `HAPPY_HTTP_MCP_URL` or
  * via CLI flag `--url <http://127.0.0.1:PORT>`.
@@ -11,11 +11,14 @@
  * Note: This process must not print to stdout as it would break MCP STDIO.
  */
 
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { z } from 'zod';
+import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+
+/** Sending a linked agent files can take a few tries of 45 s each. */
+const CALL_TIMEOUT_MS = 5 * 60_000;
 
 function parseArgs(argv: string[]): { url: string | null } {
   let url: string | null = null;
@@ -42,57 +45,49 @@ async function main() {
     process.exit(2);
   }
 
-  let httpClient: Client | null = null;
+  let connecting: Promise<Client> | null = null;
 
-  async function ensureHttpClient(): Promise<Client> {
-    if (httpClient) return httpClient;
-    const client = new Client(
-      { name: 'happy-stdio-bridge', version: '1.0.0' },
-      { capabilities: {} }
-    );
-
-    const transport = new StreamableHTTPClientTransport(new URL(baseUrl));
-    await client.connect(transport);
-    httpClient = client;
-    return client;
+  function httpClient(): Promise<Client> {
+    connecting ??= (async () => {
+      const client = new Client(
+        { name: 'happy-stdio-bridge', version: '1.0.0' },
+        { capabilities: {} }
+      );
+      await client.connect(new StreamableHTTPClientTransport(new URL(baseUrl)));
+      return client;
+    })().catch((error) => {
+      connecting = null;
+      throw error;
+    });
+    return connecting;
   }
 
-  // Create STDIO MCP server
-  const server = new McpServer({
-    name: 'Happy MCP Bridge',
-    version: '1.0.0',
-  });
-
-  // Register the single tool and forward to HTTP MCP
-  server.registerTool(
-    'change_title',
-    {
-      description: 'Change the title of the current chat session',
-      title: 'Change Chat Title',
-      inputSchema: {
-        title: z.string().describe('The new title for the chat session'),
-      },
-    },
-    async (args) => {
-      try {
-        const client = await ensureHttpClient();
-        const response = await client.callTool({ name: 'change_title', arguments: args });
-        // Pass-through response from HTTP server
-        return response as any;
-      } catch (error) {
-        return {
-          content: [
-            { type: 'text', text: `Failed to change chat title: ${error instanceof Error ? error.message : String(error)}` },
-          ],
-          isError: true,
-        };
-      }
-    }
+  const server = new Server(
+    { name: 'Happy MCP Bridge', version: '1.0.0' },
+    { capabilities: { tools: {} } }
   );
 
+  server.setRequestHandler(ListToolsRequestSchema, async () => {
+    const { tools } = await (await httpClient()).listTools();
+    return { tools };
+  });
+
+  server.setRequestHandler(CallToolRequestSchema, async (request) => {
+    try {
+      const client = await httpClient();
+      return await client.callTool(request.params, undefined, { timeout: CALL_TIMEOUT_MS });
+    } catch (error) {
+      return {
+        content: [
+          { type: 'text', text: `${request.params.name} failed: ${error instanceof Error ? error.message : String(error)}` },
+        ],
+        isError: true,
+      };
+    }
+  });
+
   // Start STDIO transport
-  const stdio = new StdioServerTransport();
-  await server.connect(stdio);
+  await server.connect(new StdioServerTransport());
 }
 
 // Start and surface fatal errors to stderr only
@@ -103,4 +98,3 @@ main().catch((err) => {
     process.exit(1);
   }
 });
-

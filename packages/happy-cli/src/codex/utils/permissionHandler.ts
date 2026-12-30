@@ -29,6 +29,10 @@ export class CodexPermissionHandler extends BasePermissionHandler {
     private static readonly ALWAYS_AUTO_APPROVE_NAMES: ReadonlySet<string> = new Set([
         'change_title',
         'mcp__happy__change_title',
+        'list_linked_agents',
+        'mcp__happy__list_linked_agents',
+        'message_linked_agent',
+        'mcp__happy__message_linked_agent',
     ]);
 
     // Tool-call IDs that should auto-approve when they exactly match one of

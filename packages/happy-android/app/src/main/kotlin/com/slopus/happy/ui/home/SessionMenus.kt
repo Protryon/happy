@@ -80,6 +80,7 @@ internal fun rememberSessionMenus(
     onOpenSession: (String) -> Unit,
     onDetails: ((String) -> Unit)?,
     onDuplicate: (Session) -> Unit,
+    onLinkAgents: (Session) -> Unit,
     showAlert: (Alert) -> Unit,
     onBeforeArchive: (sessionId: String) -> Unit = {},
 ): SessionMenus {
@@ -97,6 +98,8 @@ internal fun rememberSessionMenus(
         cleanupDelete = stringResource(R.string.session_info_worktree_cleanup_delete),
         cleanupKeep = stringResource(R.string.session_info_worktree_cleanup_keep),
         archive = stringResource(R.string.session_archive_action),
+        linkAgents = stringResource(R.string.link_agents_action),
+        terminate = TerminateStrings.current(),
         archiveTask = stringResource(R.string.task_archive),
         leaveTask = stringResource(R.string.task_leave),
         cancel = stringResource(R.string.common_cancel),
@@ -117,7 +120,7 @@ internal fun rememberSessionMenus(
         success = stringResource(R.string.common_success),
         resumeTexts = rememberResumeTexts(),
     )
-    return remember(services, continuationExperiments, devMode, onOpenSession, onDetails, onDuplicate, strings, context, scope, showAlert, onBeforeArchive) {
+    return remember(services, continuationExperiments, devMode, onOpenSession, onDetails, onDuplicate, onLinkAgents, strings, context, scope, showAlert, onBeforeArchive) {
         fun error(message: String) = showAlert(Alert(strings.error, message, listOf(AlertButton(strings.ok))))
 
         // copySessionMetadataToClipboard's answer either way.
@@ -129,6 +132,13 @@ internal fun rememberSessionMenus(
             is SpawnSessionResult.Success -> onOpenSession(result.sessionId)
             is SpawnSessionResult.Error -> error(result.errorMessage.ifEmpty { fallback })
             else -> error(fallback)
+        }
+        fun resume(machineId: String, session: Session) = scope.launch {
+            when (val outcome = services.continuations.resume(machineId, session.id, session.metadata, strings.resumeTexts)) {
+                is ResumeOutcome.Resumed -> onOpenSession(outcome.sessionId)
+                is ResumeOutcome.Failed -> error(outcome.message)
+                ResumeOutcome.InFlight -> Unit
+            }
         }
         lateinit var menus: SessionMenus
         menus = SessionMenus(
@@ -145,14 +155,22 @@ internal fun rememberSessionMenus(
                             if (!availability.canResume || machineId == null) {
                                 error(availability.block?.let(strings.blocks::getValue) ?: strings.resumeFailed)
                             } else {
-                                scope.launch {
-                                    when (val outcome = services.continuations.resume(machineId, session.id, session.metadata, strings.resumeTexts)) {
-                                        is ResumeOutcome.Resumed -> onOpenSession(outcome.sessionId)
-                                        is ResumeOutcome.Failed -> error(outcome.message)
-                                        ResumeOutcome.InFlight -> Unit
+                                resume(machineId, session)
+                            }
+                        }
+                        SessionActionId.LinkAgents -> AlertButton(strings.linkAgents) { onLinkAgents(session) }
+                        SessionActionId.Terminate -> AlertButton(strings.terminate.action, destructive = true) {
+                            showAlert(strings.terminate.confirm {
+                                // Past this screen: the person may leave while the process ends.
+                                services.launch {
+                                    val result = services.terminate(session)
+                                    val machineId = session.metadata?.machineId
+                                    withContext(Dispatchers.Main) {
+                                        if (!result.success || machineId == null) error(result.message ?: strings.terminate.failed)
+                                        else showAlert(strings.terminate.done { resume(machineId, session) })
                                     }
                                 }
-                            }
+                            })
                         }
                         SessionActionId.Fork -> AlertButton(strings.fork) {
                             val source = session.forkSource() ?: return@AlertButton
@@ -190,6 +208,35 @@ internal fun rememberSessionMenus(
     }
 }
 
+/** Terminate's words and alerts, the same from the menu and from session info. */
+internal data class TerminateStrings(
+    val action: String,
+    val warning: String,
+    val finished: String,
+    val resume: String,
+    val failed: String,
+    val cancel: String,
+    val ok: String,
+) {
+    fun confirm(onConfirm: () -> Unit) = Alert(action, warning, listOf(AlertButton(cancel), AlertButton(action, destructive = true, onClick = onConfirm)))
+
+    /** Updating is the usual reason, so resuming is one tap away. */
+    fun done(onResume: () -> Unit) = Alert(finished, null, listOf(AlertButton(ok), AlertButton(resume, onClick = onResume)))
+
+    companion object {
+        @Composable
+        fun current() = TerminateStrings(
+            action = stringResource(R.string.session_terminate_action),
+            warning = stringResource(R.string.session_terminate_warning),
+            finished = stringResource(R.string.session_terminate_done),
+            resume = stringResource(R.string.session_info_resume_session),
+            failed = stringResource(R.string.session_terminate_failed),
+            cancel = stringResource(R.string.common_cancel),
+            ok = stringResource(R.string.common_ok),
+        )
+    }
+}
+
 private data class SessionMenuStrings(
     val title: String,
     val details: String,
@@ -202,6 +249,8 @@ private data class SessionMenuStrings(
     val cleanupDelete: String,
     val cleanupKeep: String,
     val archive: String,
+    val linkAgents: String,
+    val terminate: TerminateStrings,
     val archiveTask: String,
     val leaveTask: String,
     val cancel: String,

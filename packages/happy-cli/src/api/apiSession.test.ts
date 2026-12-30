@@ -172,6 +172,7 @@ describe('ApiSessionClient v3 messages API migration', () => {
             off: vi.fn(),
             emit: vi.fn(),
             emitWithAck: vi.fn(async () => ({ result: 'error' })),
+            timeout: vi.fn(() => mockSocket),
             volatile: {
                 emit: vi.fn()
             },
@@ -863,6 +864,46 @@ describe('ApiSessionClient v3 messages API migration', () => {
         });
         expect(onUserMessage).toHaveBeenCalledWith(userMessage);
         expect((client as any).lastReceivedSeq).toBe(1);
+    });
+
+    /** The server's side of `update-metadata`, with the document it holds. */
+    const serveMetadata = (held: Record<string, unknown>, version: number) => {
+        const seal = (value: unknown) => encodeBase64(encrypt(session.encryptionKey, session.encryptionVariant, value));
+        const state = { held, version, writes: 0 };
+        mockSocket.emitWithAck = vi.fn(async (event: string, data: any) => {
+            if (event !== 'update-metadata') return { result: 'error' };
+            if (data.expectedVersion !== state.version) return { result: 'version-mismatch', version: state.version, metadata: seal(state.held) };
+            state.held = decrypt(session.encryptionKey, session.encryptionVariant, decodeBase64(data.metadata)) as Record<string, unknown>;
+            state.version += 1;
+            state.writes += 1;
+            return { result: 'success', version: state.version, metadata: data.metadata };
+        });
+        return state;
+    };
+
+    it('picks up metadata changed while it was disconnected, without writing any', async () => {
+        const server = serveMetadata({ path: '/x', agentLinks: ['new'] }, 7);
+        mockAxiosGet.mockResolvedValue({ data: { messages: [], hasMore: false } });
+        const client = new ApiSessionClient('fake-token', session);
+        const changed = vi.fn();
+        client.on('metadata', changed);
+        emitSocketEvent('connect');
+        await vi.waitFor(() => expect(changed).toHaveBeenCalledOnce());
+        expect(client.getMetadata()).toMatchObject({ agentLinks: ['new'] });
+        expect(server.writes).toBe(0);
+        emitSocketEvent('connect');
+        await vi.waitFor(() => expect(mockSocket.emitWithAck).toHaveBeenCalledTimes(2));
+        expect(changed).toHaveBeenCalledOnce();
+    });
+
+    it('a resumed session keeps the title and links the server holds, even at the version it remembers', async () => {
+        const server = serveMetadata({ path: '/x', summary: { text: 'My title' }, agentLinks: ['kept'] }, session.metadataVersion);
+        mockAxiosGet.mockResolvedValue({ data: { messages: [], hasMore: false } });
+        const client = new ApiSessionClient('fake-token', session);
+        await client.skipExistingMessages();
+        client.updateMetadata((metadata) => ({ ...metadata, lifecycleState: 'running' }));
+        await vi.waitFor(() => expect(server.writes).toBe(1));
+        expect(server.held).toMatchObject({ summary: { text: 'My title' }, agentLinks: ['kept'], lifecycleState: 'running' });
     });
 
     it('skipExistingMessages resolves only after the cursor passes the existing log, then routes new messages', async () => {

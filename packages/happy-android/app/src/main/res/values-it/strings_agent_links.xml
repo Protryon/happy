@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="link_agents_action">Collega agenti…</string>
+    <string name="link_agents_title">Collega agenti</string>
+    <string name="link_agents_subtitle">Consenti a questo agente di scrivere ad altri</string>
+    <string name="link_agents_linked_with">Collegato con %1$s</string>
+    <string name="link_agents_warning">Gli agenti collegati possono scambiarsi messaggi e file. Ognuno agisce su ciò che riceve con il proprio accesso, quindi collega solo agenti che possono chiedersi lavoro a vicenda.</string>
+    <string name="link_agents_outdated">Questa sessione usa una versione precedente di Happy CLI. Aggiorna la CLI sul suo computer, poi termina e riprendi la sessione per collegarla.</string>
+    <string name="link_agents_peer_outdated">Serve la CLI più recente: prima terminala e riprendila</string>
+    <string name="link_agents_empty">Nessun\'altra sessione Claude o Codex in esecuzione.</string>
+    <string name="link_agents_failed">Impossibile aggiornare i collegamenti</string>
+    <string name="link_agents_unnamed">Chat senza titolo</string>
+    <string name="link_agents_from">Da %1$s</string>
+    <string name="session_terminate_action">Termina sessione</string>
+    <string name="session_terminate_subtitle">Ferma l\'agente e conserva la sessione per riprenderla in seguito</string>
+    <string name="session_terminate_warning">Il processo dell\'agente si ferma ora, insieme a tutto ciò che sta eseguendo. La conversazione viene conservata e puoi riprenderla in seguito con la CLI presente allora sul suo computer.</string>
+    <string name="session_terminate_done">Sessione terminata. Riprenderla ora?</string>
+    <string name="session_terminate_failed">Impossibile terminare la sessione</string>
+</resources>

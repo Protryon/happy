@@ -1,4 +1,5 @@
 import os from 'node:os';
+import { createAgentLinks } from '@/agentLinks/agentLinks';
 import { ACCEPTS_FILES, filesNotSavedMessage, saveFileAttachments } from '@/utils/fileAttachments';
 import { randomUUID } from 'node:crypto';
 
@@ -301,6 +302,7 @@ export async function runClaude(credentials: Credentials, options: StartOptions 
             ...meta,
             lifecycleState: 'running',
             archivedBy: undefined,
+            version: packageJson.version,
             // A resume may run under another login (switch-session-account).
             ...agentAccountMetadata(agentAccount),
             ...ACCEPTS_FILES,
@@ -499,7 +501,8 @@ export async function runClaude(credentials: Credentials, options: StartOptions 
     });
 
     // Start Happy MCP server
-    const happyServer = await startHappyServer(session);
+    const agentLinks = createAgentLinks(session);
+    const happyServer = await startHappyServer(session, agentLinks);
     logger.debug(`[START] Happy MCP server started at ${happyServer.url}`);
 
     // Variable to track current session instance (updated via onSessionReady callback)
@@ -704,6 +707,7 @@ export async function runClaude(credentials: Credentials, options: StartOptions 
         }),
     });
 
+    const heldLinkedMessages: Array<() => void> = [];
     session.onUserMessage(async (message) => {
         // Before anything else, so a sign-in code never reaches Claude. In
         // local mode Claude Code has its own /login.
@@ -918,6 +922,12 @@ export async function runClaude(credentials: Credentials, options: StartOptions 
         }
 
         // Push with resolved permission mode, model, system prompts, and tools
+        if (message.meta?.linkedAgent && currentRunMode === 'local') {
+            // Queueing it would take the terminal from whoever is using it.
+            heldLinkedMessages.push(() => messageQueue.push(prompt.text, currentEnhancedMode(), attachmentsForThisMessage));
+            logger.debug('[loop] Linked agent message held until the session leaves its terminal');
+            return;
+        }
         messageQueue.push(prompt.text, currentEnhancedMode(), attachmentsForThisMessage);
         logger.debugLargeJson('User message pushed to queue:', message)
     });
@@ -1033,6 +1043,9 @@ export async function runClaude(credentials: Credentials, options: StartOptions 
         allowedTools: happyServer.toolNames.map(toolName => `mcp__happy__${toolName}`),
         onModeChange: (newMode) => {
             currentRunMode = newMode;
+            if (newMode === 'remote') {
+                for (const push of heldLinkedMessages.splice(0)) push();
+            }
             session.sendSessionEvent({ type: 'switch', mode: newMode });
             session.updateAgentState((currentState) => ({
                 ...currentState,

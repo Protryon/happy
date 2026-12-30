@@ -91,6 +91,12 @@ export type LocalImageAttachment = {
     name: string;
 };
 
+/** A metadata version no session has: a write against it always gets the server's back. */
+const NO_METADATA_VERSION = -1;
+
+/** The server gives a call 15 s to find its target and 30 s to be answered. */
+const RPC_CALL_TIMEOUT_MS = 50_000;
+
 function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === 'object' && value !== null;
 }
@@ -301,6 +307,7 @@ export class ApiSessionClient extends EventEmitter {
             this.clearReconnectTimers();
             this.rpcHandlerManager.onSocketConnect(this.socket);
             this.receiveSync.invalidate();
+            this.refreshMetadata();
         })
 
         // Set up global RPC request handler
@@ -356,8 +363,7 @@ export class ApiSessionClient extends EventEmitter {
                     this.lastReceivedSeq = messageSeq;
                 } else if (data.body.t === 'update-session') {
                     if (data.body.metadata && data.body.metadata.version > this.metadataVersion) {
-                        this.metadata = decrypt(this.encryptionKey, this.encryptionVariant, decodeBase64(data.body.metadata.value));
-                        this.metadataVersion = data.body.metadata.version;
+                        this.adoptMetadata(data.body.metadata.value, data.body.metadata.version);
                         // Check if session was archived from web/mobile
                         const meta = this.metadata as any;
                         if (meta?.lifecycleState === 'archiveRequested' || meta?.lifecycleState === 'archived') {
@@ -480,18 +486,23 @@ export class ApiSessionClient extends EventEmitter {
         });
     }
 
+    /** Stores an already sealed blob with this session's attachments; returns its ref. */
+    async uploadBlob(name: string, encrypted: Uint8Array): Promise<string> {
+        const upload = await this.requestAttachmentUpload(name, encrypted.length);
+        await this.uploadEncryptedAttachmentBlob(upload, encrypted);
+        return upload.ref;
+    }
+
     async uploadLocalImageAttachmentEnvelope(
         attachment: LocalImageAttachment,
         opts: Pick<CreateEnvelopeOptions, 'id' | 'time' | 'claudeUuid' | 'codexItemId'> = {},
     ): Promise<SessionEnvelope> {
         const blobKey = await this.getBlobKey();
-        const encrypted = encryptBlob(attachment.data, blobKey);
-        const upload = await this.requestAttachmentUpload(attachment.name, encrypted.length);
-        await this.uploadEncryptedAttachmentBlob(upload, encrypted);
+        const ref = await this.uploadBlob(attachment.name, encryptBlob(attachment.data, blobKey));
 
         return createEnvelope('user', {
             t: 'file',
-            ref: upload.ref,
+            ref,
             name: attachment.name,
             size: attachment.data.length,
             mimeType: attachment.mimeType,
@@ -502,10 +513,11 @@ export class ApiSessionClient extends EventEmitter {
      * Download an encrypted attachment blob via the request-download flow:
      * POST /request-download → { downloadUrl } → GET downloadUrl. Local mode
      * downloadUrl points back at our server (Bearer required); S3 mode is a
-     * presigned URL that does not accept extra headers.
+     * presigned URL that does not accept extra headers. [sessionId] is the
+     * account's session that holds it.
      */
-    async downloadAttachment(ref: string): Promise<Uint8Array> {
-        const requestUrl = `${configuration.serverUrl}/v1/sessions/${this.sessionId}/attachments/request-download`;
+    async downloadAttachment(ref: string, sessionId: string = this.sessionId): Promise<Uint8Array> {
+        const requestUrl = `${configuration.serverUrl}/v1/sessions/${encodeURIComponent(sessionId)}/attachments/request-download`;
         const requestRes = await axios.post(
             requestUrl,
             { ref },
@@ -580,6 +592,7 @@ export class ApiSessionClient extends EventEmitter {
     private routeIncomingMessage(message: unknown) {
         const userResult = UserMessageSchema.safeParse(message);
         if (userResult.success) {
+            this.emit('user-message', userResult.data);
             if (this.pendingMessageCallback) {
                 this.pendingMessageCallback(userResult.data);
             } else {
@@ -699,6 +712,32 @@ export class ApiSessionClient extends EventEmitter {
             // back over the socket like everyone else's and move the cursor
             // then, once they have actually been seen.
             this.pendingOutbox.splice(batchStart, batch.length);
+        }
+    }
+
+    /**
+     * Writes messages to this session's log in one batch, done once the server
+     * has them. They come back over the socket and are routed like the app's.
+     */
+    async storeMessages(messages: Array<{ localId: string; content: unknown }>): Promise<void> {
+        await axios.post<V3PostSessionMessagesResponse>(
+            `${configuration.serverUrl}/v3/sessions/${encodeURIComponent(this.sessionId)}/messages`,
+            {
+                messages: messages.map(({ localId, content }) => ({
+                    localId,
+                    content: encodeBase64(encrypt(this.encryptionKey, this.encryptionVariant, content)),
+                })),
+            },
+            { headers: this.authHeaders(), timeout: 60000 },
+        );
+    }
+
+    /** Calls an RPC another client of this account registered, with params already sealed for it. */
+    async callRpc(method: string, params: string): Promise<{ ok: boolean; result?: string; error?: string }> {
+        try {
+            return await this.socket.timeout(RPC_CALL_TIMEOUT_MS).emitWithAck('rpc-call', { method, params });
+        } catch {
+            return { ok: false, error: 'No answer from the server' };
         }
     }
 
@@ -893,6 +932,7 @@ export class ApiSessionClient extends EventEmitter {
      * Send a ping message to keep the connection alive
      */
     keepAlive(thinking: boolean, mode: 'local' | 'remote') {
+        this.lastActivity = mode === 'local' ? 'terminal' : thinking ? 'working' : 'idle';
         if (process.env.DEBUG) { // too verbose for production
             logger.debug(`[API] Sending keep alive message: ${thinking}`);
         }
@@ -902,6 +942,13 @@ export class ApiSessionClient extends EventEmitter {
             thinking,
             mode
         });
+    }
+
+    private lastActivity: 'idle' | 'working' | 'terminal' = 'idle';
+
+    /** What the agent was doing at the last keep-alive; `terminal` when it is used from its terminal. */
+    activity(): 'idle' | 'working' | 'terminal' {
+        return this.lastActivity;
     }
 
     /**
@@ -966,6 +1013,10 @@ export class ApiSessionClient extends EventEmitter {
      * consume the very prompt that triggered the resume on a busy session.
      */
     async skipExistingMessages(): Promise<void> {
+        // What this process knows of the metadata is what it would create a new
+        // session with. The server's (its title, its links) must win, however
+        // the version the daemon remembers compares.
+        this.metadataVersion = NO_METADATA_VERSION;
         const snapshot = { firstLiveSeq: Infinity, needsSync: false };
         this.resumeSnapshot = snapshot;
         try {
@@ -991,18 +1042,41 @@ export class ApiSessionClient extends EventEmitter {
         if (snapshot.needsSync || Number.isFinite(snapshot.firstLiveSeq)) this.receiveSync.invalidate();
     }
 
+    private adoptMetadata(sealed: string, version: number) {
+        this.metadata = decrypt(this.encryptionKey, this.encryptionVariant, decodeBase64(sealed));
+        this.metadataVersion = version;
+        this.emit('metadata');
+    }
+
+    /**
+     * Reads the metadata back after a connection gap: updates sent meanwhile
+     * are not repeated. A write against a version no session has changes
+     * nothing and is answered with what the server holds.
+     */
+    private refreshMetadata() {
+        void this.metadataLock.inLock(async () => {
+            if (!this.metadata) return;
+            const answer = await this.socket.timeout(30_000).emitWithAck('update-metadata', {
+                sid: this.sessionId,
+                expectedVersion: NO_METADATA_VERSION,
+                metadata: encodeBase64(encrypt(this.encryptionKey, this.encryptionVariant, this.metadata)),
+            });
+            if (answer.result === 'version-mismatch' && answer.metadata && answer.version > this.metadataVersion) {
+                this.adoptMetadata(answer.metadata, answer.version);
+            }
+        }).catch((error) => logger.debug('[API] Could not refresh metadata', { error }));
+    }
+
     updateMetadata(handler: (metadata: Metadata) => Metadata) {
         this.metadataLock.inLock(async () => {
             await backoff(async () => {
                 let updated = handler(this.metadata!); // Weird state if metadata is null - should never happen but here we are
                 const answer = await this.socket.emitWithAck('update-metadata', { sid: this.sessionId, expectedVersion: this.metadataVersion, metadata: encodeBase64(encrypt(this.encryptionKey, this.encryptionVariant, updated)) });
                 if (answer.result === 'success') {
-                    this.metadata = decrypt(this.encryptionKey, this.encryptionVariant, decodeBase64(answer.metadata));
-                    this.metadataVersion = answer.version;
+                    this.adoptMetadata(answer.metadata, answer.version);
                 } else if (answer.result === 'version-mismatch') {
                     if (answer.version > this.metadataVersion) {
-                        this.metadataVersion = answer.version;
-                        this.metadata = decrypt(this.encryptionKey, this.encryptionVariant, decodeBase64(answer.metadata));
+                        this.adoptMetadata(answer.metadata, answer.version);
                     }
                     throw new Error('Metadata version mismatch');
                 } else if (answer.result === 'error') {

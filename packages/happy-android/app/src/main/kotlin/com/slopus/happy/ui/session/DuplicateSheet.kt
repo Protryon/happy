@@ -301,7 +301,7 @@ fun DuplicateSheet(
 }
 
 @Composable
-private fun EmptyText(text: String) {
+internal fun EmptyText(text: String) {
     Text(
         text,
         style = DuplicateSheetSpec.empty,
@@ -312,7 +312,7 @@ private fun EmptyText(text: String) {
 }
 
 @Composable
-private fun SheetButton(
+internal fun SheetButton(
     text: String,
     style: androidx.compose.ui.text.TextStyle,
     background: androidx.compose.ui.graphics.Color,

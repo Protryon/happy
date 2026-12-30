@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="link_agents_action">エージェントをリンク…</string>
+    <string name="link_agents_title">エージェントをリンク</string>
+    <string name="link_agents_subtitle">このエージェントが他のエージェントにメッセージを送れるようにします</string>
+    <string name="link_agents_linked_with">リンク先: %1$s</string>
+    <string name="link_agents_warning">リンクしたエージェントは互いにメッセージやファイルを送れます。受け取った内容には各エージェントが自身の権限で対応するため、互いに作業を頼んでよいエージェントだけをリンクしてください。</string>
+    <string name="link_agents_outdated">このセッションは古い Happy CLI で動作しています。リンクするには、そのコンピューターの CLI を更新してから、セッションを終了して再開してください。</string>
+    <string name="link_agents_peer_outdated">最新の CLI が必要です。先に終了して再開してください</string>
+    <string name="link_agents_empty">実行中の Claude または Codex セッションは他にありません。</string>
+    <string name="link_agents_failed">リンクを更新できませんでした</string>
+    <string name="link_agents_unnamed">無題のチャット</string>
+    <string name="link_agents_from">%1$s から</string>
+    <string name="session_terminate_action">セッションを終了</string>
+    <string name="session_terminate_subtitle">エージェントを停止し、後で再開できるようセッションを残します</string>
+    <string name="session_terminate_warning">エージェントのプロセスと、実行中の処理がすべて今すぐ停止します。会話は残り、後でその時点のコンピューターの CLI で再開できます。</string>
+    <string name="session_terminate_done">セッションを終了しました。今すぐ再開しますか？</string>
+    <string name="session_terminate_failed">セッションを終了できませんでした</string>
+</resources>

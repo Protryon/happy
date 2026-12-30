@@ -70,6 +70,7 @@ object FlatRowTags {
     const val PROJECT = "flatRow.project"
     const val WORKSPACE = "flatRow.workspace"
     const val DRAFT = "flatRow.draft"
+    const val LINKED = "flatRow.linked"
     const val GIT = "flatRow.git"
     const val DIVIDER = "flatRow.divider"
     const val ARCHIVE_ACTION = "flatRow.archiveAction"
@@ -289,6 +290,14 @@ fun FlatSessionRow(
                         }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (session.linked) {
+                            Icon(
+                                Ionicon.LinkOutline,
+                                size = FlatRowSpec.metaIcon,
+                                color = colors.textSecondary,
+                                modifier = Modifier.padding(end = if (session.hasDraft) 4.dp else 0.dp).testTag(FlatRowTags.LINKED),
+                            )
+                        }
                         if (session.hasDraft) {
                             Icon(
                                 Ionicon.CreateOutline,

@@ -27,6 +27,8 @@ import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.addJsonObject
 import org.junit.Test
 import java.time.LocalDate
 import java.time.ZoneId
@@ -325,9 +327,17 @@ class HomeListTest {
     @Test fun sessionMenuListsItsActionsInOrder() {
         val live = resumable(active = true) { put("path", "/repo") }
         assertEquals(
-            listOf(SessionActionId.Details, SessionActionId.Fork, SessionActionId.Duplicate, SessionActionId.Archive),
+            listOf(
+                SessionActionId.Details, SessionActionId.LinkAgents, SessionActionId.Fork, SessionActionId.Duplicate,
+                SessionActionId.Terminate, SessionActionId.Archive,
+            ),
             sessionActionIds(live, resumeMachine, continuationExperiments = true, devMode = false),
         )
+        // Terminating is asked of the session's computer.
+        assertFalse(SessionActionId.Terminate in sessionActionIds(live, resumeMachine.copy(active = false), false, false))
+        // An ended session still offers its links, to undo them.
+        val ended = resumable { putJsonArray("agentLinks") { addJsonObject { put("id", "l"); put("sessionId", "other") } } }
+        assertTrue(SessionActionId.LinkAgents in sessionActionIds(ended, resumeMachine, false, false))
         assertEquals(
             listOf(SessionActionId.Details, SessionActionId.Resume, SessionActionId.CopyMetadata, SessionActionId.CopyMetadataAndLogs, SessionActionId.Archive),
             sessionActionIds(resumable(), resumeMachine, continuationExperiments = false, devMode = true),

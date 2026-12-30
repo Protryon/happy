@@ -342,6 +342,10 @@ data class SessionMetadata(
     val agentAccountLabel: String? = null,
     /** Its CLI saves any attached file for the agent; an older one reads pictures alone and drops the rest. */
     val acceptsFiles: Boolean? = null,
+    /** Its CLI can be linked to other agents. */
+    val acceptsAgentLinks: Boolean? = null,
+    /** The agents it is linked to. */
+    val linkedAgents: List<LinkedAgent>? = null,
     /** Codex's own model list for this session's login; absent from older CLIs. */
     val codexModels: List<CodexModelOption>? = null,
     val depth: Long? = null,
@@ -460,6 +464,8 @@ data class SessionMetadata(
             isSideChat = f.optional("isSideChat", Read.boolean),
             agentAccountId = f.caught("agentAccountId", Read.string),
             acceptsFiles = f.caught("acceptsFiles", Read.boolean),
+            acceptsAgentLinks = f.caught("acceptsAgentLinks", Read.boolean),
+            linkedAgents = f.caught(LinkedAgent.METADATA_KEY, LinkedAgent.readList),
             agentAccountLabel = f.caught("agentAccountLabel", Read.string),
             codexModels = f.caught("codexModels", CodexModelOption.readList),
             depth = f.caught("depth", Read.nonNegativeInt),

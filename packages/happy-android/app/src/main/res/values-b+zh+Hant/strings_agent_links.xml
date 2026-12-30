@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="link_agents_action">連結代理程式…</string>
+    <string name="link_agents_title">連結代理程式</string>
+    <string name="link_agents_subtitle">允許此代理程式傳送訊息給其他代理程式</string>
+    <string name="link_agents_linked_with">已連結：%1$s</string>
+    <string name="link_agents_warning">已連結的代理程式可以互相傳送訊息和檔案。每個代理程式都會以自己的權限處理收到的內容，因此請只連結可以互相委派工作的代理程式。</string>
+    <string name="link_agents_outdated">此工作階段執行的是舊版 Happy CLI。請更新其電腦上的 CLI，然後終止並恢復工作階段，即可連結。</string>
+    <string name="link_agents_peer_outdated">需要最新版 CLI：請先終止並恢復</string>
+    <string name="link_agents_empty">沒有其他執行中的 Claude 或 Codex 工作階段。</string>
+    <string name="link_agents_failed">無法更新連結</string>
+    <string name="link_agents_unnamed">未命名聊天</string>
+    <string name="link_agents_from">來自 %1$s</string>
+    <string name="session_terminate_action">終止工作階段</string>
+    <string name="session_terminate_subtitle">停止代理程式，但保留工作階段以便稍後恢復</string>
+    <string name="session_terminate_warning">代理程式的程序及其正在執行的所有內容會立即停止。對話會保留，稍後可以使用電腦上屆時安裝的 CLI 恢復。</string>
+    <string name="session_terminate_done">工作階段已終止。要立即恢復嗎？</string>
+    <string name="session_terminate_failed">無法終止工作階段</string>
+</resources>

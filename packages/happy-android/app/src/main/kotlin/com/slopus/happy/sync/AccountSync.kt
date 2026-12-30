@@ -116,6 +116,9 @@ class AccountSync(
         clock = clock,
     )
 
+    /** Which sessions' agents may message each other. */
+    val links = SessionLinks(store, decoder, emitWithAck = rpc::emitWithAck, io = io)
+
     /** Sending and the stored outbox (sync.ts sendMessage, flushOutbox). */
     val sender = MessageSender(
         api, store, decoder, messages, composer,

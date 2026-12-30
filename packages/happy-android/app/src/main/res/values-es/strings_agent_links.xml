@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="link_agents_action">Vincular agentes…</string>
+    <string name="link_agents_title">Vincular agentes</string>
+    <string name="link_agents_subtitle">Permite que este agente envíe mensajes a otros</string>
+    <string name="link_agents_linked_with">Vinculado con %1$s</string>
+    <string name="link_agents_warning">Los agentes vinculados pueden enviarse mensajes y archivos. Cada uno actúa sobre lo que recibe con su propio acceso, así que vincula solo agentes que puedan pedirse trabajo entre sí.</string>
+    <string name="link_agents_outdated">Esta sesión usa una versión antigua de Happy CLI. Actualiza la CLI en su equipo y luego termina y reanuda la sesión para vincularla.</string>
+    <string name="link_agents_peer_outdated">Necesita la última CLI: termínala y reanúdala primero</string>
+    <string name="link_agents_empty">No hay otras sesiones de Claude o Codex en ejecución.</string>
+    <string name="link_agents_failed">No se pudieron actualizar los vínculos</string>
+    <string name="link_agents_unnamed">Chat sin título</string>
+    <string name="link_agents_from">De %1$s</string>
+    <string name="session_terminate_action">Terminar sesión</string>
+    <string name="session_terminate_subtitle">Detener el agente y conservar la sesión para reanudarla después</string>
+    <string name="session_terminate_warning">El proceso del agente se detiene ahora, junto con todo lo que esté ejecutando. La conversación se conserva y puedes reanudarla más tarde con la CLI que tenga entonces su equipo.</string>
+    <string name="session_terminate_done">Sesión terminada. ¿Reanudarla ahora?</string>
+    <string name="session_terminate_failed">No se pudo terminar la sesión</string>
+</resources>

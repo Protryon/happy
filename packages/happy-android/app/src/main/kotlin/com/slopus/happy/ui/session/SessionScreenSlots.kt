@@ -153,6 +153,7 @@ fun rememberSessionScreenSlots(
     var alert by remember { mutableStateOf<Alert?>(null) }
     var prompt by remember { mutableStateOf<Prompt?>(null) }
     var duplicating by remember { mutableStateOf<Session?>(null) }
+    var linking by remember { mutableStateOf<Session?>(null) }
     val failure by services.pendingChatFailure.collectAsStateWithLifecycle()
 
     // The checkout: through the chat itself once it is in the list, else through the chat it was opened beside.
@@ -166,6 +167,7 @@ fun rememberSessionScreenSlots(
         onOpenSession = onSwitch,
         onDetails = null,
         onDuplicate = { duplicating = it },
+        onLinkAgents = { linking = it },
         showAlert = { alert = it },
         // Archiving the open tab moves to its neighbour first, so the screen never plays the archive out.
         onBeforeArchive = { archived ->
@@ -282,6 +284,7 @@ fun rememberSessionScreenSlots(
             onDismiss = services::dismissPendingChatFailure,
         )
     }
+    linking?.let { LinkAgentsSheet(it, services.linker, onDismiss = { linking = null }) }
     duplicating?.let { source ->
         DuplicateSheet(
             source = source.forkSource(),

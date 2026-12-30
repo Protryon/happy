@@ -60,6 +60,8 @@ object SessionInfoTags {
     const val DUPLICATE = "sessionInfo.duplicate"
     const val PARENT = "sessionInfo.parent"
     const val ARCHIVE = "sessionInfo.archive"
+    const val TERMINATE = "sessionInfo.terminate"
+    const val LINK_AGENTS = "sessionInfo.linkAgents"
     const val LEAVE_TASK = "sessionInfo.leaveTask"
     const val CLEAR_HISTORY = "sessionInfo.clearHistory"
     const val DELETE = "sessionInfo.delete"
@@ -131,6 +133,12 @@ interface SessionInfoControls {
 
     /** Deletes all but the newest messages for good; the agent keeps its own transcript. */
     suspend fun clearOlderHistory(session: Session): OpResult = OpResult(false)
+
+    /** Stops the session's process; the session stays, to be resumed. */
+    suspend fun terminate(session: Session): OpResult = OpResult(false)
+
+    /** Links between agents; null where there are none to make. */
+    val linker: AgentLinker? get() = null
 
     /** maybeCleanupWorktree, before an archive or delete: [confirm] asks whether to delete the worktree. */
     suspend fun cleanupWorktree(session: Session, confirm: suspend () -> Boolean) {}

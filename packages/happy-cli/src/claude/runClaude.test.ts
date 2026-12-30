@@ -144,6 +144,7 @@ async function startRemoteRunClaudeHarness(opts: {
         updateAgentState,
         rpcHandlerManager: {
             registerHandler,
+            registerRawHandler: vi.fn(),
         },
         sendSessionDeath: vi.fn(),
         flush: vi.fn(async () => {}),
@@ -307,7 +308,7 @@ describe('runClaude remote JSONL scanner', () => {
             sendSessionEvent: vi.fn(),
             updateAgentState: vi.fn(),
             rpcHandlerManager: {
-                registerHandler: vi.fn(),
+                registerHandler: vi.fn(), registerRawHandler: vi.fn(),
             },
             sendSessionDeath: vi.fn(),
             flush: vi.fn(async () => {}),
@@ -416,7 +417,7 @@ describe('runClaude remote JSONL scanner', () => {
             sendSessionEvent: vi.fn(),
             updateAgentState: vi.fn(),
             rpcHandlerManager: {
-                registerHandler: vi.fn(),
+                registerHandler: vi.fn(), registerRawHandler: vi.fn(),
             },
             sendSessionDeath: vi.fn(),
             flush: vi.fn(async () => {}),
@@ -570,6 +571,22 @@ describe('runClaude remote JSONL scanner', () => {
         expect(JSON.stringify(client.sendSessionProtocolMessage.mock.calls)).toContain('/login');
         await onMessage({ content: { text: 'hello' } });
         expect(harness.loopOptions.messageQueue.queue).toEqual([expect.objectContaining({ message: 'hello' })]);
+        await harness.finish();
+    });
+
+    it('leaves the terminal alone when a linked agent writes, and reads it once back in the app', async () => {
+        const harness = await startRemoteRunClaudeHarness();
+        const onMessage = harness.sessionClient.onUserMessage.mock.calls[0][0];
+        const linked = (text: string) => ({ content: { text }, meta: { linkedAgent: { sessionId: 'other', hop: 1 } } });
+        const queued = () => harness.loopOptions.messageQueue.queue.map((item: { message: string }) => item.message);
+
+        harness.loopOptions.onModeChange('local');
+        await onMessage(linked('from an agent'));
+        expect(queued()).toEqual([]);
+        harness.loopOptions.onModeChange('remote');
+        expect(queued()).toEqual(['from an agent']);
+        await onMessage(linked('another'));
+        expect(queued()).toEqual(['from an agent', 'another']);
         await harness.finish();
     });
 

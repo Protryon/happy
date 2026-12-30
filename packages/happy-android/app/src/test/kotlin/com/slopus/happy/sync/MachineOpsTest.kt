@@ -415,6 +415,8 @@ class MachineOpsTest {
         assertEquals(OpResult(true, "Stopped"), ops.stopSession("m1", "s1"))
         assertEquals(buildJsonObject { put("sessionId", "s1") }, stops.single())
         assertEquals("Daemon stopping", ops.stopDaemon("m1"))
+        respond("stop-session") { buildJsonObject { put("error", "Session not found or failed to stop") } }
+        assertEquals(OpResult(false, "Session not found or failed to stop"), ops.stopSession("m1", "s1"))
         server.rpc.remove("m1:stop-session")
         assertEquals(OpResult(false, "RPC method not available"), ops.stopSession("m1", "s1"))
     }

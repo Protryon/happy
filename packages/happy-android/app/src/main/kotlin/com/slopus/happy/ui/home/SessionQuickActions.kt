@@ -6,6 +6,7 @@ import com.slopus.happy.model.canLeaveTask
 import com.slopus.happy.model.forkSource
 import com.slopus.happy.model.isRig
 import com.slopus.happy.model.isTask
+import com.slopus.happy.model.linksAgents
 import com.slopus.happy.model.taskCanArchive
 
 /** Why resume is offered but can't run, or null when it can (useSessionQuickActions getResumeAvailability). */
@@ -41,12 +42,21 @@ fun resumeAvailability(session: Session, machine: Machine?): ResumeAvailability 
 fun canForkSession(session: Session, machine: Machine?, continuationExperiments: Boolean): Boolean =
     continuationExperiments && !session.metadata.isRig() && session.forkSource() != null && machine?.isOnline == true
 
+/** Linking is offered while the agent runs, and later only to undo it. */
+fun canLinkAgents(session: Session): Boolean =
+    session.linksAgents && (session.isOnline || !session.metadata?.linkedAgents.isNullOrEmpty())
+
+/** Stopping the process without archiving: a running Happy CLI session, asked of its computer's daemon. */
+fun canTerminate(session: Session, machine: Machine?): Boolean =
+    session.isOnline && machine?.isOnline == true && !session.isTask && session.metadata?.bot == null && !session.metadata.isRig()
+
 /** The "Session" alert's rows, in order (useSessionQuickActions actionItems). */
-enum class SessionActionId { Details, Resume, Fork, Duplicate, CopyMetadata, CopyMetadataAndLogs, LeaveTask, Archive }
+enum class SessionActionId { Details, Resume, LinkAgents, Fork, Duplicate, CopyMetadata, CopyMetadataAndLogs, LeaveTask, Terminate, Archive }
 
 fun sessionActionIds(session: Session, machine: Machine?, continuationExperiments: Boolean, devMode: Boolean): List<SessionActionId> = buildList {
     add(SessionActionId.Details)
     if (resumeAvailability(session, machine).canShowResume) add(SessionActionId.Resume)
+    if (canLinkAgents(session)) add(SessionActionId.LinkAgents)
     if (canForkSession(session, machine, continuationExperiments)) {
         add(SessionActionId.Fork)
         add(SessionActionId.Duplicate)
@@ -60,6 +70,7 @@ fun sessionActionIds(session: Session, machine: Machine?, continuationExperiment
         if (session.canLeaveTask) add(SessionActionId.LeaveTask)
         if (session.taskCanArchive) add(SessionActionId.Archive)
     } else {
+        if (canTerminate(session, machine)) add(SessionActionId.Terminate)
         add(SessionActionId.Archive)
     }
 }

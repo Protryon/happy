@@ -25,11 +25,17 @@ data class MessageMeta(val raw: JsonObject) {
     val effort: String? get() = raw["effort"].str
     /** Shown in the bubble instead of the text that was sent. */
     val displayText: String? get() = raw["displayText"].str
+    /** Set on a message another agent sent over a link, not the person. */
+    val linkedAgent: LinkedSender? get() = raw["linkedAgent"].obj?.let { LinkedSender(it["name"].str, it["flavor"].str, it["host"].str) }
 
     companion object {
         fun of(value: JsonElement?): MessageMeta? = value.obj?.let(::MessageMeta)
     }
 }
+
+/** The linked agent a message came from. */
+@Immutable
+data class LinkedSender(val name: String?, val flavor: String?, val host: String?)
 
 /**
  * Who wrote a user-role envelope, for sessions with more than one
@@ -172,7 +178,7 @@ sealed interface ChatMessage {
         override val sortKey: Long get() = sortAt ?: createdAt
 
         /** Sent by someone other than this account (`isOtherParticipantMessage`). */
-        val isOtherParticipant: Boolean get() = author != null && author.owner != true
+        val isOtherParticipant: Boolean get() = (author != null && author.owner != true) || meta?.linkedAgent != null
     }
 
     data class AgentText(

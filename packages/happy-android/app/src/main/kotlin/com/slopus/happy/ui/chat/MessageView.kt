@@ -51,6 +51,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.slopus.happy.R
+import com.slopus.happy.chat.LinkedSender
+import com.slopus.happy.model.linkedAgentKind
 import com.slopus.happy.chat.AgentEvent
 import com.slopus.happy.chat.AgentQuestionAnswer
 import com.slopus.happy.chat.ChatMessage
@@ -290,7 +292,7 @@ fun UserMessage(
     ) {
         if (fromOther) {
             Text(
-                text = message.author?.name.orEmpty(),
+                text = message.meta?.linkedAgent?.let { linkedSenderLabel(it) } ?: message.author?.name.orEmpty(),
                 style = MessageSpec.author,
                 color = colors.text,
                 maxLines = 1,
@@ -390,6 +392,13 @@ fun UserMessage(
             }
         }
     }
+}
+
+/** "From Fix the build · Codex · desktop": a message another agent sent over a link. */
+@Composable
+private fun linkedSenderLabel(sender: LinkedSender): String {
+    val name = sender.name?.ifEmpty { null } ?: stringResource(R.string.link_agents_unnamed)
+    return listOfNotNull(stringResource(R.string.link_agents_from, name), linkedAgentKind(sender.flavor), sender.host?.ifEmpty { null }).joinToString(" · ")
 }
 
 @Composable

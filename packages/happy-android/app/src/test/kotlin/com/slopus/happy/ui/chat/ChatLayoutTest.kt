@@ -125,6 +125,14 @@ class ChatLayoutTest {
         rule.onAllNodesWithText("Sending…").assertCountEquals(0)
     }
 
+    @Test
+    fun aLinkedAgentsMessageSaysWhoSentIt() {
+        rule.setHappyContent {
+            UserMessage(userRow("hi", meta = """{"linkedAgent":{"sessionId":"s","name":"Fix the build","flavor":"codex","host":"desktop"}}"""), gray, MessageCallbacks())
+        }
+        rule.onNodeWithText("From Fix the build · Codex · desktop").assertExists()
+    }
+
     // Another participant: left side, the name above in 14/20, 12 in.
     @Test
     fun otherParticipant() {

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="link_agents_action">Enllaça agents…</string>
+    <string name="link_agents_title">Enllaça agents</string>
+    <string name="link_agents_subtitle">Permet que aquest agent enviï missatges a altres</string>
+    <string name="link_agents_linked_with">Enllaçat amb %1$s</string>
+    <string name="link_agents_warning">Els agents enllaçats es poden enviar missatges i fitxers. Cadascun actua sobre el que rep amb el seu propi accés, així que enllaça només agents que es puguin demanar feina entre ells.</string>
+    <string name="link_agents_outdated">Aquesta sessió fa servir una versió antiga de Happy CLI. Actualitza la CLI al seu ordinador i després finalitza i reprèn la sessió per enllaçar-la.</string>
+    <string name="link_agents_peer_outdated">Necessita l\'última CLI: finalitza-la i reprèn-la primer</string>
+    <string name="link_agents_empty">No hi ha altres sessions de Claude o Codex en execució.</string>
+    <string name="link_agents_failed">No s\'han pogut actualitzar els enllaços</string>
+    <string name="link_agents_unnamed">Xat sense títol</string>
+    <string name="link_agents_from">De %1$s</string>
+    <string name="session_terminate_action">Finalitza la sessió</string>
+    <string name="session_terminate_subtitle">Atura l\'agent i conserva la sessió per reprendre-la més tard</string>
+    <string name="session_terminate_warning">El procés de l\'agent s\'atura ara, juntament amb tot el que estigui executant. La conversa es conserva i la pots reprendre més tard amb la CLI que tingui llavors el seu ordinador.</string>
+    <string name="session_terminate_done">Sessió finalitzada. Vols reprendre-la ara?</string>
+    <string name="session_terminate_failed">No s\'ha pogut finalitzar la sessió</string>
+</resources>

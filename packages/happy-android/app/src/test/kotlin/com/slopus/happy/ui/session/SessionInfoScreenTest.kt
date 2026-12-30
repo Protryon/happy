@@ -120,6 +120,8 @@ class SessionInfoScreenTest {
             if (cleanupAnswer != null) calls += "cleanup:${confirm()}"
         }
         var clear = OpResult(true)
+        var terminate = OpResult(true)
+        override suspend fun terminate(session: Session): OpResult = terminate.also { calls += "terminate:${session.id}" }
         override suspend fun clearOlderHistory(session: Session): OpResult = clear.also { calls += "clear:${session.id}" }
         override suspend fun delete(session: Session): OpResult = OpResult(true).also { calls += "delete:${session.id}" }
         override suspend fun resume(machineId: String, sessionId: String, metadata: SessionMetadata?, texts: ResumeTexts): ResumeOutcome =
@@ -405,7 +407,7 @@ class SessionInfoScreenTest {
         rule.node(HeaderTags.TITLE).assert(hasText("Fix the build"))
         val order = listOf(
             SessionInfoTags.CHANGES, SessionInfoTags.MACHINE, SessionInfoTags.FORK, SessionInfoTags.DUPLICATE,
-            SessionInfoTags.ARCHIVE, SessionInfoTags.DELETE,
+            SessionInfoTags.TERMINATE, SessionInfoTags.ARCHIVE, SessionInfoTags.DELETE,
         ).map { rule.node(it).bounds }
         order.zipWithNext().forEach { (a, b) -> assertDp("rows stack", a.bottom, b.top) }
         // Online: nothing to resume.
@@ -487,7 +489,7 @@ class SessionInfoScreenTest {
     fun archiveLeavesOnSuccess() {
         val fakes = Fakes()
         show(claudeSession(), fakes = fakes)
-        rule.node(SessionInfoTags.ARCHIVE).performClick()
+        rule.node(SessionInfoTags.ARCHIVE).performScrollTo().performClick()
         rule.waitForIdle()
         assertEquals(1, left)
     }
@@ -497,7 +499,7 @@ class SessionInfoScreenTest {
         // Read on the press, before the archive takes the chat out of its checkout.
         successor = "s-neighbour"
         show(claudeSession())
-        rule.node(SessionInfoTags.ARCHIVE).performClick()
+        rule.node(SessionInfoTags.ARCHIVE).performScrollTo().performClick()
         successor = null
         rule.waitForIdle()
         assertEquals("s-neighbour", archivedTo)
@@ -507,7 +509,7 @@ class SessionInfoScreenTest {
     fun aCleanWorktreeIsOfferedForDeletionFirst() {
         val fakes = Fakes().apply { cleanupAnswer = true }
         show(claudeSession(), fakes = fakes)
-        rule.node(SessionInfoTags.ARCHIVE).performClick()
+        rule.node(SessionInfoTags.ARCHIVE).performScrollTo().performClick()
         rule.onNodeWithText("Delete Worktree?").assertExists()
         rule.onNodeWithText("The worktree has no uncommitted changes. Would you like to delete the worktree files?").assertExists()
         assertTrue(fakes.calls.isEmpty())
@@ -517,7 +519,7 @@ class SessionInfoScreenTest {
 
         // Delete asks too, after its own confirmation; keeping the files still deletes the chat.
         fakes.calls.clear()
-        rule.node(SessionInfoTags.DELETE).performClick()
+        rule.node(SessionInfoTags.DELETE).performScrollTo().performClick()
         rule.onNode(hasText("Delete Session") and hasClickAction() and hasAnyAncestor(isDialog())).performClick()
         rule.onNode(hasText("Keep Files") and hasClickAction() and hasAnyAncestor(isDialog())).performClick()
         rule.waitForIdle()
@@ -541,7 +543,7 @@ class SessionInfoScreenTest {
     fun aFailedArchiveSaysWhyAndStays() {
         val failing = Fakes().apply { archive = ArchiveResult.Failed("agent gone", bot = false) }
         show(claudeSession(), fakes = failing)
-        rule.node(SessionInfoTags.ARCHIVE).performClick()
+        rule.node(SessionInfoTags.ARCHIVE).performScrollTo().performClick()
         rule.waitForIdle()
         rule.onNodeWithText("agent gone").assertExists()
         assertEquals(0, left)
@@ -551,13 +553,44 @@ class SessionInfoScreenTest {
     fun clearingOlderHistoryAsksFirstAndStaysHere() {
         val fakes = Fakes()
         show(claudeSession().copy(seq = 5_000), fakes = fakes)
-        rule.node(SessionInfoTags.CLEAR_HISTORY).performClick()
+        rule.node(SessionInfoTags.CLEAR_HISTORY).performScrollTo().performClick()
         assertEquals(emptyList<String>(), fakes.calls)
         rule.onNode(hasText("Clear History") and hasClickAction() and hasAnyAncestor(isDialog())).performClick()
         rule.waitForIdle()
         assertEquals(listOf("clear:session-0123456789-abcdef"), fakes.calls)
         rule.onNodeWithText("Older history was deleted.").assertExists()
         assertEquals(0, left)
+    }
+
+    @Test
+    fun terminatingAsksFirstThenOffersToResume() {
+        val fakes = Fakes()
+        show(claudeSession(), fakes = fakes)
+        rule.node(SessionInfoTags.TERMINATE).performScrollTo().performClick()
+        assertEquals(emptyList<String>(), fakes.calls)
+        rule.onNode(hasText("Terminate Session") and hasClickAction() and hasAnyAncestor(isDialog())).performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("terminate:session-0123456789-abcdef"), fakes.calls)
+        assertEquals(0, left)
+        rule.onNode(hasText("Resume Session") and hasClickAction() and hasAnyAncestor(isDialog())).performClick()
+        rule.waitForIdle()
+        assertEquals("resume", fakes.calls.last())
+        assertEquals(listOf("resumed"), opened)
+    }
+
+    @Test
+    fun aRefusedTerminateSaysWhy() {
+        show(claudeSession(), fakes = Fakes().apply { terminate = OpResult(false, "Session not found") })
+        rule.node(SessionInfoTags.TERMINATE).performScrollTo().performClick()
+        rule.onNode(hasText("Terminate Session") and hasClickAction() and hasAnyAncestor(isDialog())).performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Session not found").assertExists()
+    }
+
+    @Test
+    fun anEndedSessionCannotBeTerminated() {
+        show(claudeSession(active = false))
+        tagged(SessionInfoTags.TERMINATE).assertCountEquals(0)
     }
 
     @Test
@@ -570,7 +603,7 @@ class SessionInfoScreenTest {
     fun deleteAsksFirst() {
         val fakes = Fakes()
         show(claudeSession(), fakes = fakes)
-        rule.node(SessionInfoTags.DELETE).performClick()
+        rule.node(SessionInfoTags.DELETE).performScrollTo().performClick()
         rule.onNode(hasText("Delete Session") and hasClickAction() and hasAnyAncestor(isDialog())).performClick()
         rule.waitForIdle()
         assertEquals(listOf("delete:session-0123456789-abcdef"), fakes.calls)

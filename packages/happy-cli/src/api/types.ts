@@ -236,6 +236,15 @@ export const MessageMetaSchema = z.object({
   appendSystemPrompt: z.string().nullable().optional(), // Append to system prompt for this message (null = reset)
   allowedTools: z.array(z.string()).nullable().optional(), // Allowed tools for this message (null = reset)
   disallowedTools: z.array(z.string()).nullable().optional(), // Disallowed tools for this message (null = reset)
+  /** Set on a message another agent sent through a link (agentLinks/). */
+  linkedAgent: z.object({
+    sessionId: z.string(),
+    name: z.string().optional(),
+    flavor: z.string().optional(),
+    host: z.string().optional(),
+    /** Agent messages in a row up to this one, since the user's last. */
+    hop: z.number().optional(),
+  }).optional(),
   effort: z.string().nullable().optional() // Effort level for this message (null = reset). happy-app sends this key; without it Zod strips the value before runClaude reads it.
 })
 
@@ -389,6 +398,10 @@ export type Metadata = {
   codexModels?: CodexModelOption[]
   /** This session takes any attached file, not only pictures (utils/fileAttachments.ts). */
   acceptsFiles?: boolean
+  /** This session can be linked to other agents (agentLinks/). */
+  acceptsAgentLinks?: boolean
+  /** The agents it is linked to, written by the app and read with `readLinks`. */
+  agentLinks?: unknown
 };
 
 export type UsageLimitWindowStatus = 'allowed' | 'allowed_warning' | 'rejected'

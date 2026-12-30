@@ -11,12 +11,15 @@ import com.slopus.happy.BuildConfig
 import com.slopus.happy.attachments.AttachmentServices
 import com.slopus.happy.attachments.AttachmentUploadResult
 import com.slopus.happy.attachments.readAttachmentBytes
+import com.slopus.happy.model.LinkCandidate
 import com.slopus.happy.model.Machine
 import com.slopus.happy.model.Session
 import com.slopus.happy.model.SessionListGrouping
 import com.slopus.happy.model.SessionListInputs
 import com.slopus.happy.model.SessionMetadata
 import com.slopus.happy.model.buildSessionListViewData
+import com.slopus.happy.model.displayName
+import com.slopus.happy.model.linkCandidates
 import com.slopus.happy.model.worktreeTabSuccessor
 import com.slopus.happy.agent.IntentOutbox
 import com.slopus.happy.net.ConnectionStatus
@@ -33,6 +36,7 @@ import com.slopus.happy.sync.SendOptions
 import com.slopus.happy.sync.SendResult
 import com.slopus.happy.sync.SyncEngine
 import com.slopus.happy.ui.components.confirm
+import com.slopus.happy.ui.session.AgentLinker
 import com.slopus.happy.ui.session.LiveSessionContinuations
 import com.slopus.happy.ui.session.SessionContinuations
 import com.slopus.happy.ui.session.SessionInfoControls
@@ -57,6 +61,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.scan
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -91,7 +96,36 @@ class HomeServices private constructor(private val graph: AppGraph) {
     val continuations: SessionContinuations =
         LiveSessionContinuations({ account.value?.machineOps }, SessionResumer.of(graph)) { SessionResumer.ops(graph) }
 
+    /** Which sessions a chat can be linked to, and linking them. */
+    val linker: AgentLinker = object : AgentLinker {
+        override fun candidates(session: Session): List<LinkCandidate> =
+            linkCandidates(this@HomeServices.session(session.id) ?: session, snapshots.value?.sessions.orEmpty()) { id -> machine(id)?.displayName()?.ifEmpty { null } }
+
+        override suspend fun setLinked(session: Session, peers: Set<String>): OpResult =
+            account.value?.links?.setLinked(session.id, peers) ?: OpResult(false)
+    }
+
+    /**
+     * Stops the session's process and leaves the session itself alone, to be
+     * resumed (on whichever CLI its computer has by then). Not an archive:
+     * nothing in its metadata says the person is done with it.
+     */
+    suspend fun terminate(session: Session): OpResult {
+        val machineId = session.metadata?.machineId ?: return OpResult(false)
+        val stopped = machineOps?.stopSession(machineId, session.id) ?: return OpResult(false)
+        if (!stopped.success) return stopped
+        // A session that can say goodbye does; one that was just killed is retired on the server for it.
+        withTimeoutOrNull(3_000) { snapshots.first { it?.sessions?.find { s -> s.id == session.id }?.active != true } }
+        delay(500)
+        sessionActions.archiveOnServer(session.id)
+        return stopped
+    }
+
     val infoControls: SessionInfoControls = object : SessionInfoControls {
+        override val linker: AgentLinker get() = this@HomeServices.linker
+
+        override suspend fun terminate(session: Session): OpResult = this@HomeServices.terminate(session)
+
         override suspend fun retryLoad() { account.value?.syncNow() }
 
         override suspend fun archive(session: Session): ArchiveResult = archiver.archive(session)

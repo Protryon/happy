@@ -45,6 +45,8 @@ data class SessionRowData(
     val createdAt: Long = 0,
     val lastActivityAt: Long = 0,
     val hasDraft: Boolean = false,
+    /** Linked to other agents ([LinkedAgent]). */
+    val linked: Boolean = false,
     val active: Boolean = true,
     val archived: Boolean = false,
     val machineId: String? = null,
@@ -173,6 +175,7 @@ fun buildSessionRowData(session: Session, inputs: SessionListInputs): SessionRow
         createdAt = session.createdAt,
         lastActivityAt = session.activityAt(),
         hasDraft = !session.draft.isNullOrEmpty(),
+        linked = !metadata?.linkedAgents.isNullOrEmpty(),
         active = session.active,
         archived = session.isArchived(inputs.archivingSessionIds),
         machineId = machineId,

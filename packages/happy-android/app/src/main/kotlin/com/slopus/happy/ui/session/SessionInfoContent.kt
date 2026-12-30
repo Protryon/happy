@@ -70,7 +70,10 @@ import com.slopus.happy.ui.home.ArchiveResult
 import com.slopus.happy.ui.home.taskFailureMessage
 import com.slopus.happy.ui.home.GitChanges
 import com.slopus.happy.ui.home.ResumeBlock
+import com.slopus.happy.ui.home.TerminateStrings
 import com.slopus.happy.ui.home.canForkSession
+import com.slopus.happy.ui.home.canLinkAgents
+import com.slopus.happy.ui.home.canTerminate
 import com.slopus.happy.ui.home.formatLocaleDateTime
 import com.slopus.happy.ui.home.resumeAvailability
 import com.slopus.happy.ui.theme.HappyTheme
@@ -104,6 +107,9 @@ internal fun SessionInfoContent(
     var clearing by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     var duplicating by remember { mutableStateOf(false) }
+    var linking by remember { mutableStateOf(false) }
+    var terminating by remember { mutableStateOf(false) }
+    val terminateStrings = TerminateStrings.current()
     val metadata = session.metadata
     val errorTitle = stringResource(R.string.common_error)
     val successTitle = stringResource(R.string.common_success)
@@ -148,6 +154,13 @@ internal fun SessionInfoContent(
     val deleteTitle = stringResource(R.string.session_info_delete_session)
     val deleteWarning = stringResource(R.string.session_info_delete_session_warning)
 
+    fun resumeSession(machineId: String) = scope.launch {
+        when (val outcome = continuations.resume(machineId, session.id, metadata, resumeTexts)) {
+            is ResumeOutcome.Resumed -> actions.onOpenSession(outcome.sessionId)
+            is ResumeOutcome.Failed -> show(errorTitle, outcome.message)
+            ResumeOutcome.InFlight -> Unit
+        }
+    }
     fun spawned(result: SpawnSessionResult, fallback: String) = when (result) {
         is SpawnSessionResult.Success -> actions.onOpenSession(result.sessionId)
         is SpawnSessionResult.Error -> show(errorTitle, result.errorMessage.ifEmpty { fallback })
@@ -209,16 +222,25 @@ internal fun SessionInfoContent(
                         if (!resume.canResume || machineId == null) {
                             show(errorTitle, resumeSubtitle)
                         } else {
-                            scope.launch {
-                                when (val outcome = continuations.resume(machineId, session.id, metadata, resumeTexts)) {
-                                    is ResumeOutcome.Resumed -> actions.onOpenSession(outcome.sessionId)
-                                    is ResumeOutcome.Failed -> show(errorTitle, outcome.message)
-                                    ResumeOutcome.InFlight -> Unit
-                                }
-                            }
+                            resumeSession(machineId)
                         }
                     },
                     modifier = Modifier.testTag(SessionInfoTags.RESUME),
+                )
+            }
+            if (controls.linker != null && canLinkAgents(session)) {
+                val linked = metadata?.linkedAgents.orEmpty()
+                val unnamed = stringResource(R.string.link_agents_unnamed)
+                Item(
+                    title = stringResource(R.string.link_agents_title),
+                    subtitle = if (linked.isEmpty()) {
+                        stringResource(R.string.link_agents_subtitle)
+                    } else {
+                        stringResource(R.string.link_agents_linked_with, linked.joinToString(", ") { it.name?.ifEmpty { null } ?: unnamed })
+                    },
+                    icon = { SettingsTile(Ionicon.LinkOutline, SettingsTiles.blue) },
+                    onClick = { linking = true },
+                    modifier = Modifier.testTag(SessionInfoTags.LINK_AGENTS),
                 )
             }
             if (canFork) {
@@ -282,6 +304,31 @@ internal fun SessionInfoContent(
                         }
                     },
                     modifier = Modifier.testTag(SessionInfoTags.LEAVE_TASK),
+                )
+            }
+            if (canTerminate(session, machine)) {
+                Item(
+                    title = terminateStrings.action,
+                    subtitle = stringResource(R.string.session_terminate_subtitle),
+                    icon = { SettingsTile(Ionicon.PowerOutline, SettingsTiles.red) },
+                    destructive = true,
+                    loading = terminating,
+                    onClick = {
+                        alert = terminateStrings.confirm {
+                            terminating = true
+                            scope.launch {
+                                try {
+                                    val result = controls.terminate(session)
+                                    val machineId = metadata?.machineId
+                                    if (!result.success || machineId == null) show(errorTitle, result.message ?: terminateStrings.failed)
+                                    else alert = terminateStrings.done { resumeSession(machineId) }
+                                } finally {
+                                    terminating = false
+                                }
+                            }
+                        }
+                    },
+                    modifier = Modifier.testTag(SessionInfoTags.TERMINATE),
                 )
             }
             if (!task || session.taskCanArchive) {
@@ -514,6 +561,7 @@ internal fun SessionInfoContent(
         if (debugBuild) RawJsonGroup(session, agentState, live.composer)
     }
 
+    controls.linker?.takeIf { linking }?.let { LinkAgentsSheet(session, it, onDismiss = { linking = false }) }
     if (duplicating) {
         DuplicateSheet(
             source = forkSource,

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Links between agents, and stopping a session without archiving it. -->
+<resources>
+    <string name="link_agents_action">Link Agents…</string>
+    <string name="link_agents_title">Link Agents</string>
+    <string name="link_agents_subtitle">Let this agent message other agents</string>
+    <string name="link_agents_linked_with">Linked with %1$s</string>
+    <string name="link_agents_warning">Linked agents can message and send files to each other. Each one acts on what it receives with its own access, so link only agents that may ask each other for work.</string>
+    <string name="link_agents_outdated">This session runs an older Happy CLI. Update the CLI on its computer, then terminate and resume the session to link it.</string>
+    <string name="link_agents_peer_outdated">Needs the latest CLI: terminate and resume it first</string>
+    <string name="link_agents_empty">No other Claude or Codex sessions are running.</string>
+    <string name="link_agents_failed">Couldn\'t update the links</string>
+    <string name="link_agents_unnamed">Untitled chat</string>
+    <string name="link_agents_from">From %1$s</string>
+    <string name="session_terminate_action">Terminate Session</string>
+    <string name="session_terminate_subtitle">Stop the agent but keep the session to resume later</string>
+    <string name="session_terminate_warning">The agent\'s process stops now, along with anything it is running. The conversation is kept, and you can resume it later on the CLI its computer has by then.</string>
+    <string name="session_terminate_done">Session terminated. Resume it now?</string>
+    <string name="session_terminate_failed">Couldn\'t terminate the session</string>
+</resources>

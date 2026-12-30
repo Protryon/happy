@@ -58,6 +58,7 @@ import { CodexRemoteModeState } from './remoteModeState';
 import { isLoginCommand } from '@/claude/utils/claudeRelogin';
 import { createCodexRelogin, isCodexAuthError } from './codexRelogin';
 import { agentAccountMetadata, sessionAgentAccount } from '@/agentAccounts/agentAccounts';
+import { createAgentLinks } from '@/agentLinks/agentLinks';
 import { ACCEPTS_FILES, filesNotSavedMessage, saveFileAttachments } from '@/utils/fileAttachments';
 import {
     codexGoalActionCapabilities,
@@ -253,6 +254,7 @@ export async function runCodex(opts: {
             ...meta,
             lifecycleState: 'running',
             archivedBy: undefined,
+            version: packageJson.version,
             // A resume may run under another login (switch-session-account).
             ...agentAccountMetadata(agentAccount),
             ...ACCEPTS_FILES,
@@ -959,7 +961,9 @@ export async function runCodex(opts: {
     });
 
     // Start Happy MCP server (HTTP) and prepare STDIO bridge config for Codex
-    const happyServer = await startHappyServer(session);
+    // Offline there is no session to link yet.
+    const agentLinks = response ? createAgentLinks(session) : undefined;
+    const happyServer = await startHappyServer(session, agentLinks);
     // Launch the bridge via `node <path>` (rather than relying on the .mjs shebang)
     // so it works on Windows, where Windows can't execute shebang scripts directly.
     // codex would otherwise fail to start the MCP server, the change_title tool would
@@ -968,11 +972,17 @@ export async function runCodex(opts: {
     const mcpServers = {
         happy: {
             command: process.execPath,
-            args: ['--no-warnings', '--no-deprecation', bridgeEntrypoint, '--url', happyServer.url]
+            args: ['--no-warnings', '--no-deprecation', bridgeEntrypoint, '--url', happyServer.url],
+            // Happy's own tools: a session that never asks could not use them otherwise.
+            default_tools_approval_mode: 'approve',
+            // Sending a file can take a few tries.
+            tool_timeout_sec: 300,
         }
     } as const;
     let first = true;
     let appendSystemPromptInjected = false;
+    // Whether Codex was started with the link tools; it reads tools only then.
+    let codexHasLinkTools = false;
 
     try {
         logger.debug('[codex]: client.connect begin');
@@ -995,6 +1005,7 @@ export async function runCodex(opts: {
         });
 
         if (opts.resumeThreadId) {
+            codexHasLinkTools = agentLinks?.hasLinks() ?? false;
             await resumeExistingThread({
                 client,
                 session,
@@ -1116,6 +1127,15 @@ export async function runCodex(opts: {
                 activeTurnPermissionMode = message.mode.permissionMode;
                 runningTurnModeHash = hashCodexEnhancedMode(message.mode);
 
+                const wantsLinkTools = agentLinks?.hasLinks() ?? false;
+                if (client.hasActiveThread() && client.turnId === null && codexHasLinkTools !== wantsLinkTools) {
+                    logger.debug('[Codex] Restarting for a change in link tools');
+                    if (!await client.reconnectAndResumeThread()) {
+                        session.sendSessionEvent({ type: 'message', message: 'Codex could not reopen its conversation after this session was linked, so it starts a new one.' });
+                    }
+                    codexHasLinkTools = wantsLinkTools;
+                }
+
                 // Start thread on first turn (thread persists across mode changes)
                 let activeThreadId = client.threadId;
                 if (!client.hasActiveThread() || !activeThreadId) {
@@ -1127,6 +1147,7 @@ export async function runCodex(opts: {
                         mcpServers,
                     });
                     activeThreadId = startedThread.threadId;
+                    codexHasLinkTools = wantsLinkTools;
                     session.updateMetadata((currentMetadata) => ({
                         ...currentMetadata,
                         codexThreadId: startedThread.threadId,
