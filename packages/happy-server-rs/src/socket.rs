@@ -1,6 +1,5 @@
 //! Socket.IO v5 packets as socket.io-parser 4.2 reads and writes them, quirks
-//! included: whitespace counts as a type digit and as an ack-id digit, a binary
-//! packet announcing zero attachments leaves the reconstructor armed, and
+//! included: whitespace counts as a type digit and as an ack-id digit, and
 //! payloads are checked with `isPayloadValid`.
 //!
 //! A Node `Buffer` inside a JSON value is carried as a one-key object
@@ -319,12 +318,21 @@ pub fn decode_string(s: &str) -> Result<Packet, String> {
     Ok(p)
 }
 
-/// `_reconstructPacket`: placeholders become the attached buffers.
+/// `_reconstructPacket`: placeholders become the attached buffers. Each buffer is
+/// used once, as the encoder writes them: JS shares one buffer between
+/// placeholders, but here every use is a copy.
 pub fn reconstruct(v: Value, bufs: &[Vec<u8>]) -> Result<Value, String> {
+    reconstruct_with(v, bufs, &mut vec![false; bufs.len()])
+}
+
+fn reconstruct_with(v: Value, bufs: &[Vec<u8>], used: &mut [bool]) -> Result<Value, String> {
     match v {
         Value::Object(m) if m.get("_placeholder") == Some(&Value::Bool(true)) => match m.get("num").and_then(js::as_f64) {
             Some(n) if n >= 0.0 && n < bufs.len() as f64 => {
                 if n.fract() == 0.0 {
+                    if std::mem::replace(&mut used[n as usize], true) {
+                        return Err("illegal attachments".into());
+                    }
                     Ok(buffer_value(&bufs[n as usize]))
                 } else {
                     Ok(Value::Null) // `buffers[0.5]` is undefined
@@ -332,11 +340,11 @@ pub fn reconstruct(v: Value, bufs: &[Vec<u8>]) -> Result<Value, String> {
             }
             _ => Err("illegal attachments".into()),
         },
-        Value::Array(a) => Ok(Value::Array(a.into_iter().map(|x| reconstruct(x, bufs)).collect::<Result<_, _>>()?)),
+        Value::Array(a) => Ok(Value::Array(a.into_iter().map(|x| reconstruct_with(x, bufs, used)).collect::<Result<_, _>>()?)),
         Value::Object(m) => {
             let mut out = Map::new();
             for (k, x) in m {
-                out.insert(k, reconstruct(x, bufs)?);
+                out.insert(k, reconstruct_with(x, bufs, used)?);
             }
             Ok(Value::Object(out))
         }
@@ -505,6 +513,15 @@ mod tests {
         assert_eq!(js::stringify(&js::parse(pg).unwrap()), got);
         assert_eq!(js::stringify(&stored_content(json!("ZW5j"))), r#"{"c":"ZW5j","t":"encrypted"}"#);
         assert_eq!(js::stringify(&stored_content(json!({"k": [buffer_value(&[1, 2])], "i": js::num(f64::INFINITY)}))), r#"{"c":{"i":null,"k":["AQI="]},"t":"encrypted"}"#);
+    }
+
+    #[test]
+    fn an_attachment_is_used_once() {
+        let slot = |n: usize| json!({"_placeholder": true, "num": n});
+        let bufs = [vec![1], vec![2]];
+        assert_eq!(reconstruct(json!(["e", slot(1), {"a": slot(0)}]), &bufs).unwrap(), json!(["e", buffer_value(&[2]), {"a": buffer_value(&[1])}]));
+        assert!(reconstruct(json!(["e", slot(0), {"a": slot(0)}]), &bufs).is_err());
+        assert!(reconstruct(json!(["e", slot(2)]), &bufs).is_err());
     }
 
     #[test]

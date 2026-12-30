@@ -39,7 +39,7 @@ pub fn register(r: &mut Router) {
 }
 
 fn parse_json_col(s: Option<String>) -> Value {
-    s.and_then(|s| js::parse(&s).ok()).unwrap_or(Value::Null)
+    s.and_then(|s| js::parse_stored(&s).ok()).unwrap_or(Value::Null)
 }
 
 async fn profile(app: Arc<App>, req: Req) -> HResult {

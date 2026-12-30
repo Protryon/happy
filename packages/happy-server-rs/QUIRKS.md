@@ -106,9 +106,8 @@ app or the CLI, see COMPAT.md "Removed") keep their numbers as one-line stubs.
     still answered `ok`). `X-XSS-Protection: 0` is sent only when the user agent
     contains `;MSIE` or `Trident/`.
 31. Socket.IO parser: whitespace counts as a type digit and as an ack-id digit
-    (`Number(" ")` is 0); a binary packet announcing zero attachments is emitted at
-    once but leaves the reconstructor armed: the next text packet is a protocol
-    error that closes the connection, and binary frames are swallowed for good.
+    (`Number(" ")` is 0). (A binary packet announcing zero attachments used to leave
+    the reconstructor armed; see deviation 21.)
 32. A CONNECT is answered after the rest of its inbound batch is processed; an EVENT
     before CONNECT (or a CONNECT after it) closes the whole connection. An unknown
     namespace gets `44/x,{"message":"Invalid namespace"}` and the connection stays.
@@ -251,3 +250,15 @@ Differences accepted on purpose. Everything else is a bug.
     (`engine::MAX_QUEUED_BYTES`) is already waiting for that client, in its polling
     buffer or websocket queue. One packet never trips it however large, and HTTP
     responses (history pages) are not counted.
+21. **Limits on what a client sends** (fork-only). The TS server had none of these.
+    JSON nested more than 128 levels is a 400 (HTTP) or a protocol error (socket).
+    A request without a valid token may have a body of 1 MiB; more is a 413. A
+    binary socket packet may announce 0 to 10 attachments, only after CONNECT, and
+    refer to each once; zero attachments complete the packet at once.
+22. **Sign-in requests expire** (fork-only). An approved `/v1/auth/request` or
+    `/v1/auth/account/request` answers with a token for 15 minutes, one nobody
+    approved is kept for a day. Asking again after that starts a new request.
+23. **`GET /files/*`** (fork-only) answers 403 for everything under `sessions/` and
+    `projects/`, not only session avatars: those have authenticated routes.
+24. **Stopping a session** (fork-only). `archive` and `delete` check the owner before
+    the session's heartbeats are ignored, and only its owner's socket ends that.

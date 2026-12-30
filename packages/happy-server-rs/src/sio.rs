@@ -14,6 +14,14 @@ use tokio::time::Instant;
 
 pub const CONNECT_TIMEOUT: Duration = Duration::from_millis(20_000);
 
+/// Binary attachments one packet may announce, as in socket.io-parser since 4.2.6.
+const MAX_ATTACHMENTS: f64 = 10.0;
+
+/// A count the frames that follow can reach, so buffering always ends.
+fn valid_attachments(n: f64) -> bool {
+    n.fract() == 0.0 && (0.0..=MAX_ATTACHMENTS).contains(&n)
+}
+
 #[derive(Default)]
 pub(crate) struct SioState {
     pub destroyed: bool,
@@ -67,12 +75,19 @@ impl Session {
                     Err("got plaintext data when reconstructing a packet".into())
                 } else {
                     match socket::decode_string(&s) {
+                        // Nothing binary is due before CONNECT, and what is buffered
+                        // for a packet is bounded after it.
+                        Ok(p) if (p.ty == socket::BINARY_EVENT || p.ty == socket::BINARY_ACK) && (self.sio.socket.is_none() || !valid_attachments(p.attachments)) => {
+                            Err("illegal attachments".into())
+                        }
                         Ok(mut p) if p.ty == socket::BINARY_EVENT || p.ty == socket::BINARY_ACK => {
                             p.ty = if p.ty == socket::BINARY_EVENT { socket::EVENT } else { socket::ACK };
-                            let n = p.attachments;
-                            self.sio.recon = Some(Recon { packet: p.clone(), attachments: n, buffers: Vec::new() });
-                            // Zero attachments: emitted now, but the reconstructor stays armed.
-                            Ok(if n == 0.0 { Some(p) } else { None })
+                            if p.attachments == 0.0 {
+                                Ok(Some(p))
+                            } else {
+                                self.sio.recon = Some(Recon { attachments: p.attachments, packet: p, buffers: Vec::new() });
+                                Ok(None)
+                            }
                         }
                         Ok(p) => Ok(Some(p)),
                         Err(e) => Err(e),
@@ -246,7 +261,7 @@ impl Session {
                 // would otherwise have its heartbeats ignored until the stop
                 // window runs out.
                 if let Some(session_id) = s.session_id.as_deref() {
-                    app.activity.resume_session_updates(session_id);
+                    app.activity.resume_session_updates(session_id, uid);
                 }
             }
             ConnType::MachineScoped => app.hub.join(&s, &format!("user:{}:machine:{}", uid, s.machine_id.as_deref().unwrap_or(""))),

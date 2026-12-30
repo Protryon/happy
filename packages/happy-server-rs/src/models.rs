@@ -238,7 +238,7 @@ pub struct Message {
 impl Message {
     /// `{id, seq, content, localId, createdAt, updatedAt}`.
     pub fn json(&self) -> Value {
-        let content = crate::js::parse(&self.content).unwrap_or(Value::Null);
+        let content = crate::js::parse_stored(&self.content).unwrap_or(Value::Null);
         json!({
             "id": self.id,
             "seq": self.seq,

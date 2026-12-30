@@ -173,7 +173,7 @@ async fn create(app: Arc<App>, req: Req) -> HResult {
                 app.hub.emit_update(&uid, payload, Filter::UserScopedOnly, None);
             }
         }
-        app.activity.resume_session_updates(&session.id);
+        app.activity.resume_session_updates(&session.id, &uid);
         return Reply::json(json!({ "session": for_response.create_json() }));
     }
 
@@ -218,7 +218,11 @@ pub fn message_from_row(r: &sqlx::postgres::PgRow) -> Message {
 
 async fn archive(app: Arc<App>, req: Req) -> HResult {
     let sid = req.param("sessionId");
-    app.activity.clear_session_updates(&sid);
+    // Heartbeats are cleared before the update, so none pending undoes it.
+    if !owns_session(&app, &sid, &req.user_id).await? {
+        return Reply::code(404, json!({"error": "Session not found"}));
+    }
+    app.activity.clear_session_updates(&sid, &req.user_id);
     let now = crate::db::now();
     let n = sqlx::query(r#"UPDATE "Session" SET "active" = false, "lastActiveAt" = $1, "updatedAt" = $1 WHERE "id" = $2 AND "accountId" = $3"#)
         .bind(now)
@@ -237,8 +241,11 @@ async fn archive(app: Arc<App>, req: Req) -> HResult {
 
 async fn delete(app: Arc<App>, req: Req) -> HResult {
     let sid = req.param("sessionId");
-    app.activity.clear_session_updates(&sid);
-    if !session_delete(&app, &req.user_id, &sid).await? {
+    let owned = owns_session(&app, &sid, &req.user_id).await?;
+    if owned {
+        app.activity.clear_session_updates(&sid, &req.user_id);
+    }
+    if !owned || !session_delete(&app, &req.user_id, &sid).await? {
         return Reply::code(404, json!({"error": "Session not found or not owned by user"}));
     }
     Reply::json(json!({"success": true}))

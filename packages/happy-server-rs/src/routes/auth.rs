@@ -126,15 +126,56 @@ async fn auth_closed(app: &App, hex: &str, now: chrono::NaiveDateTime) -> HResul
     Reply::json(json!({"success": true, "token": app.auth.create_token(&id, None)}))
 }
 
+/// How long an approved request keeps answering with a token. The device that asked
+/// polls every second; its public key is on screen and in links, so it must not
+/// stay a way to get tokens.
+const ANSWER_TTL: chrono::TimeDelta = chrono::TimeDelta::minutes(15);
+/// Requests nobody approved. A device still waiting makes its request anew.
+const REQUEST_TTL: chrono::TimeDelta = chrono::TimeDelta::hours(24);
+
+/// Removes expired sign-in requests (fork-only: the TS server kept them for good).
+pub async fn purge_requests(pool: &sqlx::PgPool) -> anyhow::Result<u64> {
+    let now = crate::db::now();
+    let mut n = 0;
+    for table in ["TerminalAuthRequest", "AccountAuthRequest"] {
+        n += sqlx::query(&format!(r#"DELETE FROM "{}" WHERE "updatedAt" < $1 OR ("response" IS NOT NULL AND "updatedAt" < $2)"#, table))
+            .bind(now - REQUEST_TTL)
+            .bind(now - ANSWER_TTL)
+            .execute(pool)
+            .await?
+            .rows_affected();
+    }
+    Ok(n)
+}
+
 struct AuthRequestRow {
     id: String,
     supports_v2: bool,
     response: Option<String>,
     response_account_id: Option<String>,
+    updated_at: chrono::NaiveDateTime,
+}
+
+impl AuthRequestRow {
+    /// Approved too long ago to be answered with a token.
+    fn expired(&self) -> bool {
+        self.response.is_some() && self.updated_at < crate::db::now() - ANSWER_TTL
+    }
+}
+
+/// An expired request is deleted, so asking again needs a new approval.
+async fn drop_expired(app: &App, table: &str, found: Option<AuthRequestRow>) -> anyhow::Result<Option<AuthRequestRow>> {
+    match found {
+        Some(r) if r.expired() => {
+            sqlx::query(&format!(r#"DELETE FROM "{}" WHERE "id" = $1"#, table)).bind(&r.id).execute(&app.pool).await?;
+            Ok(None)
+        }
+        found => Ok(found),
+    }
 }
 
 async fn find_terminal_request(app: &App, hex: &str) -> anyhow::Result<Option<AuthRequestRow>> {
-    let r = sqlx::query(r#"SELECT "id","supportsV2","response","responseAccountId" FROM "TerminalAuthRequest" WHERE "publicKey" = $1 LIMIT 1"#)
+    let r = sqlx::query(r#"SELECT "id","supportsV2","response","responseAccountId","updatedAt" FROM "TerminalAuthRequest" WHERE "publicKey" = $1 LIMIT 1"#)
         .bind(hex)
         .fetch_optional(&app.pool)
         .await?;
@@ -143,15 +184,16 @@ async fn find_terminal_request(app: &App, hex: &str) -> anyhow::Result<Option<Au
         supports_v2: r.get("supportsV2"),
         response: r.get("response"),
         response_account_id: r.get("responseAccountId"),
+        updated_at: r.get("updatedAt"),
     }))
 }
 
 async fn find_account_request(app: &App, hex: &str) -> anyhow::Result<Option<AuthRequestRow>> {
-    let r = sqlx::query(r#"SELECT "id","response","responseAccountId" FROM "AccountAuthRequest" WHERE "publicKey" = $1 LIMIT 1"#)
+    let r = sqlx::query(r#"SELECT "id","response","responseAccountId","updatedAt" FROM "AccountAuthRequest" WHERE "publicKey" = $1 LIMIT 1"#)
         .bind(hex)
         .fetch_optional(&app.pool)
         .await?;
-    Ok(r.map(|r| AuthRequestRow { id: r.get("id"), supports_v2: false, response: r.get("response"), response_account_id: r.get("responseAccountId") }))
+    Ok(r.map(|r| AuthRequestRow { id: r.get("id"), supports_v2: false, response: r.get("response"), response_account_id: r.get("responseAccountId"), updated_at: r.get("updatedAt") }))
 }
 
 /// `tweetnacl.box.publicKeyLength === publicKey.length`.
@@ -167,7 +209,7 @@ async fn request(app: Arc<App>, req: Req) -> HResult {
     tracing::info!(module = "auth-request", "Terminal auth request - publicKey hex: {}", hex);
     let supports_v2 = req.body_field("supportsV2").and_then(|v| v.as_bool()).unwrap_or(false);
     // Prisma upsert with an empty update: read, else create.
-    let answer = match find_terminal_request(&app, &hex).await? {
+    let answer = match drop_expired(&app, "TerminalAuthRequest", find_terminal_request(&app, &hex).await?).await? {
         Some(a) => a,
         None => {
             let now = crate::db::now();
@@ -179,7 +221,7 @@ async fn request(app: Arc<App>, req: Req) -> HResult {
                 .bind(now)
                 .execute(&app.pool)
                 .await?;
-            AuthRequestRow { id, supports_v2, response: None, response_account_id: None }
+            AuthRequestRow { id, supports_v2, response: None, response_account_id: None, updated_at: now }
         }
     };
     if let (Some(resp), Some(acc)) = (answer.response.filter(|s| !s.is_empty()), answer.response_account_id.filter(|s| !s.is_empty())) {
@@ -196,7 +238,7 @@ async fn request_status(app: Arc<App>, req: Req) -> HResult {
     let Some(hex) = box_key(&pk)? else {
         return Reply::json(json!({"status": "not_found", "supportsV2": false}));
     };
-    let Some(r) = find_terminal_request(&app, &hex).await? else {
+    let Some(r) = find_terminal_request(&app, &hex).await?.filter(|r| !r.expired()) else {
         return Reply::json(json!({"status": "not_found", "supportsV2": false}));
     };
     if r.response.as_deref().is_some_and(|s| !s.is_empty()) && r.response_account_id.as_deref().is_some_and(|s| !s.is_empty()) {
@@ -238,7 +280,7 @@ async fn account_request(app: Arc<App>, req: Req) -> HResult {
     let Some(hex) = box_key(&req.body_str("publicKey").unwrap_or_default())? else {
         return Reply::code(401, json!({"error": "Invalid public key"}));
     };
-    let answer = match find_account_request(&app, &hex).await? {
+    let answer = match drop_expired(&app, "AccountAuthRequest", find_account_request(&app, &hex).await?).await? {
         Some(a) => a,
         None => {
             let now = crate::db::now();
@@ -249,7 +291,7 @@ async fn account_request(app: Arc<App>, req: Req) -> HResult {
                 .bind(now)
                 .execute(&app.pool)
                 .await?;
-            AuthRequestRow { id, supports_v2: false, response: None, response_account_id: None }
+            AuthRequestRow { id, supports_v2: false, response: None, response_account_id: None, updated_at: now }
         }
     };
     if let (Some(resp), Some(acc)) = (answer.response.filter(|s| !s.is_empty()), answer.response_account_id.filter(|s| !s.is_empty())) {

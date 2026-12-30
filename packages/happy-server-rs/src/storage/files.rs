@@ -141,8 +141,8 @@ pub fn normalize_join(base: &Path, rel: &str) -> PathBuf {
     out
 }
 
-/// `publicLocalFilePath`: `None` when the path escapes the root or targets session
-/// avatar ciphertext.
+/// `publicLocalFilePath`: `None` when the path escapes the root or is session or
+/// project ciphertext, which has authenticated routes of its own.
 pub fn public_local_file_path(base: &Path, requested: &str) -> Option<PathBuf> {
     let root = absolutize(base);
     let full = if requested.starts_with('/') { lexical_normalize(Path::new(requested)) } else { lexical_normalize(&root.join(requested)) };
@@ -150,8 +150,7 @@ pub fn public_local_file_path(base: &Path, requested: &str) -> Option<PathBuf> {
     if rel.as_os_str().is_empty() {
         return None;
     }
-    let parts: Vec<String> = rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
-    if parts.first().map(|s| s.as_str()) == Some("sessions") && parts.get(2).map(|s| s.as_str()) == Some("avatar") {
+    if rel.starts_with("sessions") || rel.starts_with("projects") {
         return None;
     }
     Some(full)
@@ -190,7 +189,9 @@ mod tests {
         assert_eq!(public_local_file_path(base, "../x"), None);
         assert_eq!(public_local_file_path(base, ""), None);
         assert_eq!(public_local_file_path(base, "sessions/s/avatar/x"), None);
-        assert_eq!(public_local_file_path(base, "sessions/s/attachments/x"), Some(PathBuf::from("/data/files/sessions/s/attachments/x")));
+        assert_eq!(public_local_file_path(base, "sessions/s/attachments/x"), None);
+        assert_eq!(public_local_file_path(base, "public/../sessions/s/attachments/x"), None);
+        assert_eq!(public_local_file_path(base, "projects/p/avatar/x"), None);
         assert_eq!(public_local_file_path(base, "a/../../files/b"), Some(PathBuf::from("/data/files/b")));
     }
 }

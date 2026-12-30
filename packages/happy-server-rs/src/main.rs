@@ -33,6 +33,9 @@ mod util;
 mod writer;
 mod zod;
 
+#[cfg(test)]
+mod server_tests;
+
 use app::App;
 
 /// mimalloc: the server allocates many short-lived buffers on every worker thread
@@ -136,6 +139,8 @@ async fn serve(config: config::Config) -> anyhow::Result<()> {
                     Ok(x) => x,
                     Err(e) => {
                         tracing::warn!("accept failed: {}", e);
+                        // Out of file descriptors, it fails again at once.
+                        tokio::time::sleep(Duration::from_millis(100)).await;
                         continue;
                     }
                 };
@@ -200,6 +205,9 @@ fn spawn_background(app: &Arc<App>) {
         loop {
             t.tick().await;
             a.auth.cleanup();
+            if let Err(e) = routes::auth::purge_requests(&a.pool).await {
+                tracing::warn!(module = "auth-request", "Expired sign-in requests not removed: {}", e);
+            }
         }
     });
     let a = app.clone();

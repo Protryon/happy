@@ -157,6 +157,10 @@ impl<'a> RouteBuilder<'a> {
 }
 
 pub const DEFAULT_BODY_LIMIT: usize = 100 * 1024 * 1024;
+/// For requests without a valid token. The body is read and parsed before a
+/// protected route answers 401 (validation errors come first), so without a lower
+/// limit anyone could have the server buffer large bodies.
+pub const ANONYMOUS_BODY_LIMIT: usize = 1024 * 1024;
 
 #[derive(Default)]
 pub struct Router {
@@ -749,7 +753,14 @@ async fn dispatch(app: Arc<App>, req: hyper::Request<Incoming>, method: Method, 
         }
     };
     let label = route.pattern.to_string();
-    let (parts, raw) = match read_body(req, route.body_limit).await {
+    let user = req
+        .headers()
+        .get("authorization")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|h| h.strip_prefix("Bearer "))
+        .and_then(|t| app.auth.verify_token(t));
+    let body_limit = if user.is_some() { route.body_limit } else { route.body_limit.min(ANONYMOUS_BODY_LIMIT) };
+    let (parts, raw) = match read_body(req, body_limit).await {
         Ok(x) => x,
         Err(r) => return (label, render(finalize(&route, r, Origin::ErrorHandler))),
     };
@@ -797,7 +808,7 @@ async fn dispatch(app: Arc<App>, req: hyper::Request<Incoming>, method: Method, 
     if route.auth {
         let h = parts.headers.get("authorization").and_then(|v| v.to_str().ok());
         match h {
-            Some(h) if h.starts_with("Bearer ") => match app.auth.verify_token(&h[7..]) {
+            Some(h) if h.starts_with("Bearer ") => match user {
                 Some(u) => user_id = u,
                 None => {
                     let r = Reply { status: 401, headers: vec![], body: Body::Json(json!({"error":"Invalid token"})) };

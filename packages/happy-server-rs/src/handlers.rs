@@ -334,7 +334,7 @@ async fn session_end(app: Arc<App>, s: Arc<SocketHandle>, args: Args) {
         if find_session(&app, sid, &s.user_id).await?.is_none() {
             return Ok(());
         }
-        app.activity.clear_session_updates(sid);
+        app.activity.clear_session_updates(sid, &s.user_id);
         let r = sqlx::query(r#"UPDATE "Session" SET "lastActiveAt" = $1, "active" = false, "updatedAt" = $2 WHERE "id" = $3"#)
             .bind(ms_to_naive(t as i64))
             .bind(db::now())

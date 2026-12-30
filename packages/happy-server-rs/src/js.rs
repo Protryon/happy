@@ -375,7 +375,17 @@ struct Parser<'a> {
     src: &'a str,
     b: &'a [u8],
     i: usize,
+    /// Containers that may still be opened.
+    depth_left: usize,
 }
+
+/// Nesting [`parse`] accepts. The parser and everything that walks a value recurse,
+/// so without a limit one deep document overflows the stack and ends the process.
+/// V8 has no such limit; clients send a handful of levels.
+pub const MAX_DEPTH: usize = 128;
+/// For values this server stored, which wrap one a client sent, and which older
+/// versions took without a limit.
+const MAX_STORED_DEPTH: usize = 1024;
 
 /// Canonical array index ("0", "17", not "01"/"-1"), below 2^32 - 1.
 fn array_index(k: &str) -> Option<u32> {
@@ -400,7 +410,16 @@ pub fn js_order(m: &mut Map<String, Value>) {
 }
 
 pub fn parse(src: &str) -> Result<Value, JsonError> {
-    let mut p = Parser { src, b: src.as_bytes(), i: 0 };
+    parse_within(src, MAX_DEPTH)
+}
+
+/// [`parse`] for JSON read back from the database.
+pub fn parse_stored(src: &str) -> Result<Value, JsonError> {
+    parse_within(src, MAX_STORED_DEPTH)
+}
+
+fn parse_within(src: &str, depth: usize) -> Result<Value, JsonError> {
+    let mut p = Parser { src, b: src.as_bytes(), i: 0, depth_left: depth };
     p.ws();
     let v = p.value()?;
     p.ws();
@@ -476,8 +495,15 @@ impl<'a> Parser<'a> {
             return Err(self.eof());
         }
         match self.b[self.i] {
-            b'{' => self.object(),
-            b'[' => self.array(),
+            b'{' | b'[' => {
+                if self.depth_left == 0 {
+                    return Err(self.err_at("Too deeply nested JSON", self.i));
+                }
+                self.depth_left -= 1;
+                let v = if self.b[self.i] == b'{' { self.object() } else { self.array() };
+                self.depth_left += 1;
+                v
+            }
             b'"' => Ok(Value::String(self.string()?)),
             b't' => self.literal("true", Value::Bool(true)),
             b'f' => self.literal("false", Value::Bool(false)),
@@ -773,6 +799,21 @@ mod tests {
             assert_eq!(q, write_string_reference(s), "{:?}", s);
             assert_eq!(parse(&q).unwrap(), Value::String(s.clone()), "{:?}", s);
         }
+    }
+
+    #[test]
+    fn nesting_is_limited() {
+        let nested = |open: &str, close: &str, n: usize| format!("{}1{}", open.repeat(n), close.repeat(n));
+        for (open, close) in [("[", "]"), (r#"{"a":"#, "}")] {
+            assert!(parse(&nested(open, close, MAX_DEPTH)).is_ok());
+            assert!(parse(&nested(open, close, MAX_DEPTH + 1)).unwrap_err().message.starts_with("Too deeply nested JSON"));
+            assert!(parse(&open.repeat(1_000_000)).is_err());
+            // What was accepted reads back after being wrapped.
+            assert!(parse_stored(&nested(open, close, MAX_DEPTH + 1)).is_ok());
+            assert!(parse_stored(&open.repeat(1_000_000)).is_err());
+        }
+        // The limit is on depth, not on how many containers there are.
+        assert!(parse(&format!("[{}[]]", "[],".repeat(10 * MAX_DEPTH))).is_ok());
     }
 
     /// `JSON.parse` of escapes, surrogate pairs and lone surrogates (QUIRKS deviation

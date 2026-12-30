@@ -32,7 +32,8 @@ pub struct ActivityCache {
     metrics: Arc<Metrics>,
     sessions: DashMap<String, SessionEntry>,
     machines: DashMap<String, MachineEntry>,
-    stopped: DashMap<String, i64>,
+    /// Until when a stopped session's heartbeats are ignored, and its owner.
+    stopped: DashMap<String, (i64, String)>,
 }
 
 impl ActivityCache {
@@ -45,9 +46,9 @@ impl ActivityCache {
     }
 
     fn is_session_stopped(&self, id: &str, now: i64) -> bool {
-        let Some(until) = self.stopped.get(id).map(|v| *v) else { return false };
+        let Some(until) = self.stopped.get(id).map(|v| v.0) else { return false };
         if until <= now {
-            self.stopped.remove_if(id, |_, v| *v <= now);
+            self.stopped.remove_if(id, |_, v| v.0 <= now);
             return false;
         }
         true
@@ -160,13 +161,15 @@ impl ActivityCache {
         false
     }
 
-    pub fn clear_session_updates(&self, session_id: &str) {
+    /// Only for a session known to be `user_id`'s.
+    pub fn clear_session_updates(&self, session_id: &str, user_id: &str) {
         self.sessions.remove(session_id);
-        self.stopped.insert(session_id.to_string(), now_ms() + STOPPED_TTL);
+        self.stopped.insert(session_id.to_string(), (now_ms() + STOPPED_TTL, user_id.to_string()));
     }
 
-    pub fn resume_session_updates(&self, session_id: &str) {
-        self.stopped.remove(session_id);
+    /// Does nothing for a session that is not `user_id`'s.
+    pub fn resume_session_updates(&self, session_id: &str, user_id: &str) {
+        self.stopped.remove_if(session_id, |_, v| v.1 == user_id);
     }
 
     pub async fn flush(&self) {
@@ -235,7 +238,7 @@ impl ActivityCache {
         let now = now_ms();
         self.sessions.retain(|_, e| e.valid_until >= now);
         self.machines.retain(|_, e| e.valid_until >= now);
-        self.stopped.retain(|_, until| *until > now);
+        self.stopped.retain(|_, v| v.0 > now);
     }
 }
 
