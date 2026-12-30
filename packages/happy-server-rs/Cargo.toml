@@ -1,6 +1,6 @@
 [package]
 name = "happy-server-rs"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 publish = false
 description = "Happy sync server (wire-compatible Rust port of the former TypeScript server)"
