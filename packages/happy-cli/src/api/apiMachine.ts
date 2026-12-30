@@ -30,6 +30,7 @@ import {
 } from '@/claude/utils/claudeSessionFork';
 import { CodexAppServerClient } from '@/codex/codexAppServerClient';
 import { fetchCodexModelOptions } from '@/codex/codexModels';
+import { redactSpawnOptions } from '@/daemon/redactSpawnOptions';
 import {
     CodexForkRewindPointNotFoundError,
     forkCodexThread,
@@ -234,7 +235,7 @@ export class ApiMachineClient {
         // Register spawn session handler
         this.rpcHandlerManager.registerHandler('spawn-happy-session', async (params: any) => {
             const { directory, sessionId, machineId, approvedNewDirectoryCreation, agent, permissionMode, modelMode, effortLevel, environmentVariables, token, resumeClaudeSessionId, resumeCodexThreadId, parentSessionId, forkedFromMessageId, isSideChat, agentAccount } = params || {};
-            logger.debug(`[API MACHINE] Spawning session with params: ${JSON.stringify(params)}`);
+            logger.debug('[API MACHINE] Spawning session with params:', redactSpawnOptions(params));
 
             if (!directory) {
                 throw new Error('Directory is required');

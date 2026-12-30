@@ -15,6 +15,7 @@ import { z } from "zod";
 import { logger } from "@/ui/logger";
 import { ApiSessionClient } from "@/api/apiSession";
 import { randomUUID } from "node:crypto";
+import { isLocalClient } from "@/utils/localClient";
 import { describeLinkedAgents, type AgentLinks } from "@/agentLinks/agentLinks";
 
 const LINK_TOOL_NAMES = ['list_linked_agents', 'message_linked_agent'];
@@ -119,6 +120,10 @@ export async function startHappyServer(client: ApiSessionClient, links?: AgentLi
     });
 
     const server = createServer(async (req, res) => {
+        if (!isLocalClient(req)) {
+            res.writeHead(403).end();
+            return;
+        }
         const mcp = createMcpServer(handler, links);
         if (req.method === 'GET') {
             listening.add(mcp);

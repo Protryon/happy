@@ -59,6 +59,7 @@
 
 import { createServer, IncomingMessage, ServerResponse, Server } from 'node:http';
 import { logger } from '@/ui/logger';
+import { isLocalClient } from '@/utils/localClient';
 
 /**
  * Data received from Claude's SessionStart hook
@@ -96,6 +97,10 @@ export async function startHookServer(options: HookServerOptions): Promise<HookS
 
     return new Promise((resolve, reject) => {
         const server: Server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
+            if (!isLocalClient(req)) {
+                res.writeHead(403).end();
+                return;
+            }
             // Only handle POST to /hook/session-start
             if (req.method === 'POST' && req.url === '/hook/session-start') {
                 // Set timeout to prevent hanging if Claude doesn't close stdin
