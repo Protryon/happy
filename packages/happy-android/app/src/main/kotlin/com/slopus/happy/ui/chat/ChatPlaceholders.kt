@@ -93,8 +93,8 @@ fun EmptyMessages(
     val scope = rememberCoroutineScope()
     val resources = LocalResources.current
     val blocked = pager.blocked
-    LaunchedEffect(hasMoreOlder, isLoadingOlder, blocked) {
-        if (hasMoreOlder && !isLoadingOlder && blocked == null) scope.launch { pager.request { null } }
+    LaunchedEffect(hasMoreOlder, isLoadingOlder, blocked, pager.landed) {
+        if (hasMoreOlder && !isLoadingOlder && blocked == null) scope.launch { pager.request { 0 } }
     }
     Column(
         modifier = Modifier

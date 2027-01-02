@@ -33,6 +33,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -141,15 +142,25 @@ class OlderPager(private val load: suspend () -> Boolean) {
     private var pending = false
     private var invisiblePages = 0
 
-    /** Fetches one page unless one is in flight or paging is blocked. [oldest] reads the oldest visible row's key. */
-    suspend fun request(oldest: () -> String?) {
+    /** Pages that have landed: the list looks again whether it needs another after each. */
+    var landed by mutableIntStateOf(0)
+        private set
+
+    /**
+     * Fetches one page unless one is in flight or paging is blocked. [shown]
+     * counts the rows on offer as the list lays them out: messages folded
+     * into a header that was already there bring nothing to see.
+     */
+    suspend fun request(shown: () -> Int) {
         if (pending || blocked != null) return
         pending = true
-        val before = oldest()
+        var loaded = false
+        val before = shown()
         try {
-            if (!load()) return
+            loaded = load()
+            if (!loaded) return
             // The page lands in the store, then the feed re-reduces: give it a moment to show.
-            val after = withTimeoutOrNull(1_000) { snapshotFlow { oldest() }.first { it != before } } ?: before
+            val after = withTimeoutOrNull(1_000) { snapshotFlow { shown() }.first { it != before } } ?: before
             if (after == before) {
                 invisiblePages += 1
                 if (invisiblePages >= ChatListSpec.MAX_INVISIBLE_OLDER_PAGES) blocked = OlderBlock.Limit
@@ -162,6 +173,7 @@ class OlderPager(private val load: suspend () -> Boolean) {
             blocked = OlderBlock.Error
         } finally {
             pending = false
+            if (loaded) landed += 1
         }
     }
 
@@ -247,7 +259,6 @@ fun ChatList(
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val thresholdPx = with(density) { ChatListSpec.scrollThreshold.roundToPx() }
-    val currentRows by rememberUpdatedState(rows)
     val showScrollButton by remember {
         derivedStateOf {
             // Exact while the footer is on screen; once it has scrolled away the
@@ -298,9 +309,11 @@ fun ChatList(
         if (groupToolCalls) collapseToolRuns(items, observed::isExpanded) else items
     }
     val blocked = pager.blocked
-    LaunchedEffect(nearOldest, hasMoreOlder, isLoadingOlder, blocked, rows) {
+    // Not for every change of the rows: a new message is no reason to fetch older ones.
+    val currentItems by rememberUpdatedState(listItems)
+    LaunchedEffect(nearOldest, hasMoreOlder, isLoadingOlder, blocked, pager.landed, listItems.lastOrNull()?.key) {
         if (nearOldest && hasMoreOlder && !isLoadingOlder && blocked == null) {
-            scope.launch { pager.request { currentRows.lastOrNull()?.key } }
+            scope.launch { pager.request { currentItems.size } }
         }
     }
 
